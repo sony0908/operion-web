@@ -4,9 +4,11 @@ export type TaskPriority = 'low' | 'medium' | 'high' | 'critical';
 
 export type ShiftCycle = 'day1' | 'day2' | 'rest1' | 'rest2';
 export type ShiftOverrideType = 'off' | 'swap' | 'extra';
+export type ShiftPeriod = 'full' | 'morning' | 'afternoon';
 
 export interface ShiftOverrideEntry {
   type: ShiftOverrideType;
+  period?: ShiftPeriod; // 'full' | 'morning' (arriba) | 'afternoon' (abajo)
   swapWithDate?: string; // YYYY-MM-DD
   swapNote?: string;
 }

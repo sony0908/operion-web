@@ -21,6 +21,7 @@ import type {
   ShiftCycle,
   ShiftOverrideEntry,
   ShiftOverrideType,
+  ShiftPeriod,
   ShiftSettings,
 } from '../types';
 import {
@@ -371,15 +372,23 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
           {calendarDays.map((day) => {
             const isSelected = selectedDate === day.iso;
             const overrideType = day.override?.type || null;
-            const overrideClass = overrideType
-              ? `override-${overrideType}`
-              : day.working
-              ? 'work-day'
-              : 'rest-day';
+            const period = day.override?.period || 'full';
+            const baseClass = day.working ? 'work-day' : 'rest-day';
+
+            const overrideClass =
+              overrideType && (overrideType === 'off' || overrideType === 'extra') && period !== 'full'
+                ? `${baseClass} override-${overrideType}-${period}`
+                : overrideType
+                ? `override-${overrideType}`
+                : baseClass;
 
             const overrideTag =
               overrideType === 'extra'
-                ? 'EXTRA'
+                ? period === 'morning'
+                  ? 'EXT AM'
+                  : period === 'afternoon'
+                  ? 'EXT PM'
+                  : 'EXTRA'
                 : overrideType === 'swap'
                 ? day.override?.swapWithDate
                   ? `⇄ ${formatChileDate(parseLocalDate(day.override.swapWithDate), {
@@ -388,7 +397,11 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                     }).replace('.', '')}`
                   : 'CAMBIO'
                 : overrideType === 'off'
-                ? 'SACADO'
+                ? period === 'morning'
+                  ? 'ADM AM'
+                  : period === 'afternoon'
+                  ? 'ADM PM'
+                  : 'SACADO'
                 : null;
 
             return (
@@ -469,7 +482,11 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {selectedDayInfo.override?.type === 'extra' && (
                     <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#fef3c7] text-[#92400e]">
-                      Turno extra
+                      {selectedDayInfo.override.period === 'morning'
+                        ? 'Turno extra · Medio día mañana'
+                        : selectedDayInfo.override.period === 'afternoon'
+                        ? 'Turno extra · Medio día tarde'
+                        : 'Turno extra (Día completo)'}
                     </span>
                   )}
                   {selectedDayInfo.override?.type === 'swap' && (
@@ -489,7 +506,11 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   )}
                   {selectedDayInfo.override?.type === 'off' && (
                     <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#f1f5f9] text-[#475569]">
-                      Turno sacado (Libre)
+                      {selectedDayInfo.override.period === 'morning'
+                        ? 'Administrativo · Medio día mañana'
+                        : selectedDayInfo.override.period === 'afternoon'
+                        ? 'Administrativo · Medio día tarde'
+                        : 'Turno sacado (Día completo)'}
                     </span>
                   )}
                   {!selectedDayInfo.override && selectedDayInfo.working && (
@@ -524,7 +545,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   },
                   {
                     id: 'off' as ShiftOverrideType,
-                    label: 'Sacar turno',
+                    label: 'Sacar / Admin.',
                     activeClass: 'bg-[#475569] text-white border-[#475569]',
                   },
                   {
@@ -550,7 +571,14 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                           setSwapPromptOpen(true);
                         } else {
                           setSwapPromptOpen(false);
-                          onSetShiftOverride(selectedDate, opt.id ? { type: opt.id } : null);
+                          const keepPeriod =
+                            selectedDayInfo.override?.type === opt.id
+                              ? selectedDayInfo.override?.period || 'full'
+                              : 'full';
+                          onSetShiftOverride(
+                            selectedDate,
+                            opt.id ? { type: opt.id, period: keepPeriod } : null
+                          );
                         }
                       }}
                       className={`rounded-lg px-2.5 py-2 text-[11px] font-bold border transition cursor-pointer text-center ${
@@ -564,6 +592,51 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   );
                 })}
               </div>
+
+              {/* Selector de jornada (Día completo / Medio día mañana arriba / Medio día tarde abajo) */}
+              {(selectedDayInfo.override?.type === 'off' ||
+                selectedDayInfo.override?.type === 'extra') && (
+                <div className="rounded-xl border border-[#dce4ea] bg-[#f6f8fa] p-2.5 space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#607083] m-0">
+                    {selectedDayInfo.override.type === 'off'
+                      ? '¿DÍA COMPLETO O MEDIO DÍA ADMINISTRATIVO?'
+                      : '¿TURNO EXTRA COMPLETO O MEDIO DÍA?'}
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'full' as ShiftPeriod, label: 'Día completo' },
+                      { id: 'morning' as ShiftPeriod, label: 'Mañana (arriba)' },
+                      { id: 'afternoon' as ShiftPeriod, label: 'Tarde (abajo)' },
+                    ].map((p) => {
+                      const currentPeriod = selectedDayInfo.override?.period || 'full';
+                      const isActive = currentPeriod === p.id;
+                      const activeTone =
+                        selectedDayInfo.override?.type === 'extra'
+                          ? 'bg-[#d97706] text-white border-[#d97706]'
+                          : 'bg-[#475569] text-white border-[#475569]';
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            onSetShiftOverride(selectedDate, {
+                              ...selectedDayInfo.override!,
+                              period: p.id,
+                            })
+                          }
+                          className={`rounded-lg px-2 py-1.5 text-[11px] font-bold border transition cursor-pointer text-center ${
+                            isActive
+                              ? activeTone
+                              : 'bg-white text-[#4b5c6e] border-[#dce4ea] hover:border-[#13b8a6]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Pregunta: ¿Por cuál turno cambiaste? */}
               {swapPromptOpen && (
@@ -960,11 +1033,14 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   const isOrigin = day.iso === selectedDate;
                   const isChosen = day.iso === swapWithDate;
                   const overrideType = day.override?.type || null;
-                  const overrideClass = overrideType
-                    ? `override-${overrideType}`
-                    : day.working
-                    ? 'work-day'
-                    : 'rest-day';
+                  const period = day.override?.period || 'full';
+                  const baseClass = day.working ? 'work-day' : 'rest-day';
+                  const overrideClass =
+                    overrideType && (overrideType === 'off' || overrideType === 'extra') && period !== 'full'
+                      ? `${baseClass} override-${overrideType}-${period}`
+                      : overrideType
+                      ? `override-${overrideType}`
+                      : baseClass;
 
                   return (
                     <button
