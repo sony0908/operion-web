@@ -3,6 +3,7 @@ import {
   BookOpen,
   Brain,
   CalendarDays,
+  Compass,
   FolderGit2,
   Menu,
   Settings,
@@ -28,14 +29,16 @@ import { HomeCalendarView } from './components/HomeCalendarView';
 import { ProjectsControlView } from './components/ProjectsControlView';
 import { AILearningView } from './components/AILearningView';
 import { UserStudyView } from './components/UserStudyView';
+import { AINewsView } from './components/AINewsView';
 import { SettingsView } from './components/SettingsView';
 import { FirebaseQuotaBar } from './components/FirebaseQuotaBar';
 import { OperionLogo } from './components/OperionLogo';
 
-type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'settings';
+type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'ai-news' | 'settings';
 
 const AI_LEARNING_STORAGE_KEY = 'operion-ai-learning-v1';
 const STUDY_MASTERY_STORAGE_KEY = 'operion-study-mastery-v1';
+const TREND_MASTERY_STORAGE_KEY = 'operion-trend-mastery-v1';
 const THEME_STORAGE_KEY = 'operion-theme-v1';
 
 export default function App() {
@@ -90,6 +93,16 @@ export default function App() {
     }
   });
 
+  // Estado de dominio personal por tendencia (sección IA Novedades)
+  const [masteryByTrend, setMasteryByTrend] = useState<Record<string, number>>(() => {
+    try {
+      const saved = localStorage.getItem(TREND_MASTERY_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
   // Toast estilo operion-app
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const showToast = (msg: string) => {
@@ -120,6 +133,14 @@ export default function App() {
       // ignore
     }
   }, [masteryByProject]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TREND_MASTERY_STORAGE_KEY, JSON.stringify(masteryByTrend));
+    } catch {
+      // ignore
+    }
+  }, [masteryByTrend]);
 
   // Cargar proyectos y repositorios al iniciar
   useEffect(() => {
@@ -434,6 +455,7 @@ export default function App() {
       badge: aiProfile ? `${aiProfile.overallAutonomyPct}%` : undefined,
     },
     { id: 'study', label: 'Aprendizaje', icon: BookOpen },
+    { id: 'ai-news', label: 'IA Novedades', icon: Compass },
     { id: 'settings', label: 'Ajustes', icon: Settings },
   ];
 
@@ -604,6 +626,16 @@ export default function App() {
             masteryByProject={masteryByProject}
             onUpdateMastery={(projectId, scorePct) =>
               setMasteryByProject((prev) => ({ ...prev, [projectId]: scorePct }))
+            }
+            onNotify={showToast}
+          />
+        )}
+
+        {activeView === 'ai-news' && (
+          <AINewsView
+            masteryByTrend={masteryByTrend}
+            onUpdateTrendMastery={(trendId, scorePct) =>
+              setMasteryByTrend((prev) => ({ ...prev, [trendId]: scorePct }))
             }
             onNotify={showToast}
           />

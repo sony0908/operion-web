@@ -11,6 +11,8 @@ import { db, CURRENT_USER_ID } from './db.js';
 import { fetchGitHubRepoSnapshot, fetchUserRepositories, RepoSnapshot } from './integrations.js';
 import type {
   AILearningProfile,
+  AITrendCategory,
+  AITrendItem,
   GeneratedSkillDraft,
   GitHubRepoSummary,
   ImprovementComment,
@@ -1071,3 +1073,495 @@ export function evaluateProjectQuiz(
     evaluatedAt: new Date().toISOString(),
   };
 }
+
+// ============================================================================
+// IA NOVEDADES: BÚSQUEDA DE TENDENCIAS EN VIVO + BIBLIOGRAFÍA + PRUEBAS
+// ============================================================================
+
+const TREND_CATEGORY_LABELS: Record<Exclude<AITrendCategory, 'all'>, string> = {
+  mcp: 'MCP',
+  skills: 'Skills',
+  agents: 'Agentes',
+  connectors: 'Conectores',
+  models: 'Modelos nuevos',
+};
+
+const CURATED_BASE_TRENDS: AITrendItem[] = [
+  {
+    id: 'trend-mcp-protocol',
+    title: 'Model Context Protocol (MCP) — Conectores universales para agentes IA',
+    category: 'mcp',
+    categoryLabel: 'MCP',
+    summary:
+      'Estándar abierto para conectar modelos y agentes IA con bases de datos, GitHub, calendarios y herramientas locales sin escribir integraciones repetidas.',
+    whyItMatters:
+      'Permite reutilizar el mismo servidor de herramientas entre distintos clientes IA (Antigravity, Gemini CLI, IDEs) con permisos controlados.',
+    howToApply:
+      'Crea un servidor MCP liviano para exponer tus proyectos o notas estructuradas en JSON y ahorrar tokens en cada consulta.',
+    difficulty: 'Intermedio',
+    publishedAt: new Date().toISOString(),
+    sources: [
+      { title: 'Documentación oficial de MCP', url: 'https://modelcontextprotocol.io/introduction' },
+      { title: 'Servidores MCP de referencia (GitHub)', url: 'https://github.com/modelcontextprotocol/servers' },
+    ],
+  },
+  {
+    id: 'trend-agent-skills',
+    title: 'Agent Skills (SKILL.md) — Conocimiento modular bajo demanda',
+    category: 'skills',
+    categoryLabel: 'Skills',
+    summary:
+      'Patrón de empaquetar procedimientos, reglas de estilo, sanitización o flujos técnicos en archivos SKILL.md que el agente solo carga cuando la tarea lo requiere.',
+    whyItMatters:
+      'Reduce drásticamente el consumo de tokens frente a prompts gigantes fijos y garantiza resultados consistentes entre proyectos.',
+    howToApply:
+      'Usa tu sección IA Aprendizaje para generar skills personalizadas por área (Frontend, Sanitización, Despliegue) y cargarlas solo cuando correspondan.',
+    difficulty: 'Básico',
+    publishedAt: new Date().toISOString(),
+    sources: [
+      { title: 'Especificación abierta de Agent Skills', url: 'https://agentskills.io/' },
+    ],
+  },
+  {
+    id: 'trend-multi-agent-workflows',
+    title: 'Orquestación de Agentes y Subagentes especializados',
+    category: 'agents',
+    categoryLabel: 'Agentes',
+    summary:
+      'Arquitectura donde un coordinador delega investigación, edición de código, pruebas y verificación en navegador a subagentes con contextos aislados.',
+    whyItMatters:
+      'Evita contaminar la ventana de contexto principal y permite resolver tareas complejas en paralelo con mayor precisión.',
+    howToApply:
+      'Divide tareas grandes de tus repositorios en subtareas claras: un subagente investiga archivos y otro implementa cambios puntuales.',
+    difficulty: 'Intermedio',
+    publishedAt: new Date().toISOString(),
+    sources: [
+      { title: 'Google ADK — Agent Development Kit', url: 'https://google.github.io/adk-docs/' },
+      { title: 'Gemini API — Function Calling & Agents', url: 'https://ai.google.dev/gemini-api/docs/function-calling' },
+    ],
+  },
+  {
+    id: 'trend-connectors-tool-calling',
+    title: 'Conectores OAuth, Function Calling y Structured Outputs (JSON)',
+    category: 'connectors',
+    categoryLabel: 'Conectores',
+    summary:
+      'Uso de esquemas JSON estrictos y llamadas a herramientas (Function Calling) para que la IA ejecute acciones reales en APIs como GitHub, Firebase o Google Workspace.',
+    whyItMatters:
+      'Convierte a la IA de un simple chat de texto en un centro operativo capaz de leer repos, crear tareas y validar datos con respuestas predecibles.',
+    howToApply:
+      'Exige siempre responseMimeType: application/json en tus endpoints de Operion y separa lecturas rápidas de acciones de escritura.',
+    difficulty: 'Intermedio',
+    publishedAt: new Date().toISOString(),
+    sources: [
+      { title: 'Gemini Structured Outputs', url: 'https://ai.google.dev/gemini-api/docs/structured-output' },
+    ],
+  },
+  {
+    id: 'trend-new-models-context-caching',
+    title: 'Modelos Flash / Reasoning y Context Caching para ahorrar tokens',
+    category: 'models',
+    categoryLabel: 'Modelos nuevos',
+    summary:
+      'Combinación de modelos rápidos (Flash) para tareas frecuentes con modelos de razonamiento profundo solo para arquitectura, más caché de contexto para repos grandes.',
+    whyItMatters:
+      'Permite mantener costos bajos y respuestas rápidas sin sacrificar calidad cuando se analiza un repositorio completo.',
+    howToApply:
+      'Usa modelos Flash + contexto JSON compacto para el día a día y activa lectura profunda o modelos Pro solo en refactors grandes.',
+    difficulty: 'Básico',
+    publishedAt: new Date().toISOString(),
+    sources: [
+      { title: 'Modelos Gemini y capacidades', url: 'https://ai.google.dev/gemini-api/docs/models' },
+      { title: 'Context Caching en Gemini API', url: 'https://ai.google.dev/gemini-api/docs/caching' },
+    ],
+  },
+];
+
+function inferTrendCategory(text: string, fallback: Exclude<AITrendCategory, 'all'>): Exclude<AITrendCategory, 'all'> {
+  const lower = text.toLowerCase();
+  if (lower.includes('mcp') || lower.includes('model context protocol')) return 'mcp';
+  if (lower.includes('skill') || lower.includes('prompt')) return 'skills';
+  if (lower.includes('connector') || lower.includes('tool') || lower.includes('oauth') || lower.includes('plugin')) return 'connectors';
+  if (lower.includes('gemini') || lower.includes('claude') || lower.includes('gpt') || lower.includes('llm') || lower.includes('model')) return 'models';
+  if (lower.includes('agent') || lower.includes('agente') || lower.includes('swarm')) return 'agents';
+  return fallback;
+}
+
+export async function searchAITrends(options?: {
+  category?: AITrendCategory;
+  query?: string;
+}): Promise<{ items: AITrendItem[]; liveSourcesCount: number; searchedAt: string }> {
+  const category = options?.category || 'all';
+  const rawQuery = (options?.query || '').trim();
+
+  const categorySearchTerms: Record<AITrendCategory, string> = {
+    all: 'mcp OR "ai agent" OR "agent skills" OR llm',
+    mcp: '"model context protocol" OR mcp-server',
+    skills: '"agent skills" OR "SKILL.md" OR "claude skills"',
+    agents: '"ai agents" OR "multi-agent" OR "coding agent"',
+    connectors: '"ai connector" OR "function calling" OR "tool use" llm',
+    models: 'gemini OR llm OR "reasoning model" OR "context caching"',
+  };
+
+  const ghQuery = rawQuery
+    ? `${rawQuery} ai OR llm OR agent`
+    : categorySearchTerms[category];
+  const hnQuery = rawQuery || (category === 'all' ? 'MCP AI agents LLM' : category);
+
+  const liveItems: AITrendItem[] = [];
+
+  // 1. Búsqueda en vivo en GitHub (repositorios tendencia)
+  try {
+    const ghHeaders: Record<string, string> = {
+      'User-Agent': 'OPERION-App-v2',
+      Accept: 'application/vnd.github+json',
+    };
+    const token = process.env.GITHUB_TOKEN;
+    if (token && !token.includes('tu_token')) {
+      ghHeaders['Authorization'] = `Bearer ${token}`;
+    }
+
+    const ghRes = await fetch(
+      `https://api.github.com/search/repositories?q=${encodeURIComponent(ghQuery)}&sort=updated&order=desc&per_page=6`,
+      { signal: AbortSignal.timeout(6000), headers: ghHeaders }
+    );
+    if (ghRes.ok) {
+      const ghData = await ghRes.json();
+      const repos = Array.isArray(ghData.items) ? ghData.items : [];
+      for (const r of repos.slice(0, 4)) {
+        const cat = inferTrendCategory(
+          `${r.name} ${r.description || ''}`,
+          category === 'all' ? 'agents' : category
+        );
+        liveItems.push({
+          id: `gh-trend-${r.id}`,
+          title: `${r.name} — Tendencia GitHub`,
+          category: cat,
+          categoryLabel: TREND_CATEGORY_LABELS[cat],
+          summary:
+            r.description ||
+            `Repositorio activo en tendencia relacionado con ${TREND_CATEGORY_LABELS[cat]} (${r.language || 'Open Source'}).`,
+          whyItMatters: `Proyecto activo en GitHub con ${r.stargazers_count || 0} estrellas y actualizaciones recientes en el ecosistema IA.`,
+          howToApply: `Explora su arquitectura y ejemplos para evaluar si puedes integrarlo como conector, skill o patrón en tus proyectos.`,
+          difficulty: 'Intermedio',
+          stars: r.stargazers_count || 0,
+          publishedAt: r.updated_at || new Date().toISOString(),
+          sources: [
+            { title: `GitHub: ${r.full_name}`, url: r.html_url },
+            ...(r.homepage ? [{ title: 'Sitio / Docs oficiales', url: r.homepage }] : []),
+          ],
+        });
+      }
+    }
+  } catch {
+    // fallback silencioso si GitHub limita tasa
+  }
+
+  // 2. Búsqueda en vivo en Hacker News (novedades recientes de la comunidad IA)
+  try {
+    const hnRes = await fetch(
+      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(hnQuery)}&tags=story&hitsPerPage=4`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (hnRes.ok) {
+      const hnData = await hnRes.json();
+      const hits = Array.isArray(hnData.hits) ? hnData.hits : [];
+      for (const h of hits.slice(0, 3)) {
+        if (!h.title) continue;
+        const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
+        const cat = inferTrendCategory(h.title, category === 'all' ? 'models' : category);
+        liveItems.push({
+          id: `hn-trend-${h.objectID}`,
+          title: h.title,
+          category: cat,
+          categoryLabel: TREND_CATEGORY_LABELS[cat],
+          summary: `Discusión y novedad destacada en la comunidad técnica sobre ${TREND_CATEGORY_LABELS[cat]} (${h.points || 0} votos).`,
+          whyItMatters: 'Refleja herramientas y enfoques que desarrolladores están probando ahora mismo en producción.',
+          howToApply: 'Genera la bibliografía para NotebookLM y valida si aplica a tu flujo de trabajo actual.',
+          difficulty: 'Intermedio',
+          publishedAt: h.created_at || new Date().toISOString(),
+          sources: [
+            { title: 'Artículo / Fuente original', url },
+            {
+              title: 'Debate técnico en Hacker News',
+              url: `https://news.ycombinator.com/item?id=${h.objectID}`,
+            },
+          ],
+        });
+      }
+    }
+  } catch {
+    // fallback silencioso
+  }
+
+  // Combinar guías base filtradas + tendencias en vivo
+  const baseFiltered = CURATED_BASE_TRENDS.filter((item) => {
+    const matchesCat = category === 'all' || item.category === category;
+    const matchesQuery =
+      !rawQuery ||
+      `${item.title} ${item.summary} ${item.categoryLabel}`
+        .toLowerCase()
+        .includes(rawQuery.toLowerCase());
+    return matchesCat && matchesQuery;
+  });
+
+  const combined = [...liveItems, ...baseFiltered];
+  const uniqueById = Array.from(new Map(combined.map((i) => [i.id, i])).values());
+
+  // Si hay GEMINI_API_KEY y una búsqueda personalizada, pedir a Gemini enriquecer una ficha exacta del tema
+  const ai = getGeminiClient();
+  if (ai && rawQuery) {
+    try {
+      const prompt = `Eres un curador experto en tendencias de IA. El usuario busca aprender sobre: "${rawQuery}".
+Devuelve ÚNICAMENTE JSON válido con:
+{
+  "title": "título claro en español",
+  "category": "mcp|skills|agents|connectors|models",
+  "summary": "explicación clara en 2 frases",
+  "whyItMatters": "por qué es tendencia y qué problema resuelve",
+  "howToApply": "cómo aplicarlo de forma práctica en proyectos web o flujos con agentes",
+  "difficulty": "Básico|Intermedio|Avanzado",
+  "sources": [{"title": "...", "url": "https://..."}]
+}`;
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        const cat: Exclude<AITrendCategory, 'all'> =
+          parsed.category && parsed.category in TREND_CATEGORY_LABELS ? parsed.category : 'agents';
+        uniqueById.unshift({
+          id: `gemini-trend-${Date.now()}`,
+          title: parsed.title || rawQuery,
+          category: cat,
+          categoryLabel: TREND_CATEGORY_LABELS[cat],
+          summary: parsed.summary || `Guía curada por IA sobre ${rawQuery}.`,
+          whyItMatters: parsed.whyItMatters || 'Tecnología relevante en el ecosistema actual de IA.',
+          howToApply: parsed.howToApply || 'Intégralo paso a paso mediante pruebas en un proyecto piloto.',
+          difficulty:
+            parsed.difficulty === 'Básico' || parsed.difficulty === 'Avanzado'
+              ? parsed.difficulty
+              : 'Intermedio',
+          publishedAt: new Date().toISOString(),
+          sources: Array.isArray(parsed.sources) ? parsed.sources : [],
+        });
+      }
+    } catch {
+      // continuar con resultados obtenidos
+    }
+  }
+
+  return {
+    items: uniqueById.length > 0 ? uniqueById : CURATED_BASE_TRENDS,
+    liveSourcesCount: liveItems.length,
+    searchedAt: new Date().toISOString(),
+  };
+}
+
+export async function generateTrendStudyBundle(trend: AITrendItem): Promise<StudyBundle> {
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const prompt = `Eres un tutor de tecnologías emergentes de IA. Genera una guía de estudio y bibliografía completa para NotebookLM sobre esta tendencia:
+TÍTULO: ${trend.title}
+CATEGORÍA: ${trend.categoryLabel}
+RESUMEN: ${trend.summary}
+FUENTES BASE: ${JSON.stringify(trend.sources)}
+
+Devuelve ÚNICAMENTE JSON válido:
+{
+  "overview": "explicación clara y práctica de esta tecnología IA",
+  "learningPath": ["Paso 1...", "Paso 2...", "Paso 3...", "Paso 4..."],
+  "keyConcepts": [{"term": "...", "explanation": "..."}],
+  "bibliography": [{"title": "...", "type": "official_docs|concept_guide|architecture", "url": "https://...", "reason": "...", "summary": "..."}]
+}`;
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        const overview = parsed.overview || trend.summary;
+        const learningPath = parsed.learningPath || [];
+        const keyConcepts = parsed.keyConcepts || [];
+        const bibliography = parsed.bibliography || [];
+        return {
+          projectId: trend.id,
+          projectName: trend.title,
+          repoRef: trend.categoryLabel,
+          generatedAt: new Date().toISOString(),
+          overview,
+          learningPath,
+          keyConcepts,
+          bibliography,
+          notebookLmText: formatNotebookLmStudyText(
+            trend.title,
+            trend.categoryLabel,
+            overview,
+            learningPath,
+            keyConcepts,
+            bibliography
+          ),
+        };
+      }
+    } catch {
+      // fallback estructurado
+    }
+  }
+
+  const overview = `${trend.summary} ${trend.whyItMatters}`;
+  const learningPath = [
+    `1. Comprender qué problema resuelve ${trend.title} y cuándo conviene usarlo.`,
+    `2. Revisar las fuentes oficiales y arquitectura recomendada de ${trend.categoryLabel}.`,
+    `3. Probar una implementación mínima en uno de tus proyectos personales: ${trend.howToApply}`,
+    `4. Completar la prueba interactiva para confirmar que dominas los conceptos clave.`,
+  ];
+  const keyConcepts = [
+    { term: trend.categoryLabel, explanation: trend.summary },
+    { term: 'Valor práctico', explanation: trend.whyItMatters },
+    { term: 'Aplicación en tus proyectos', explanation: trend.howToApply },
+  ];
+  const bibliography: StudyBundle['bibliography'] = trend.sources.map((s) => ({
+    title: s.title,
+    type: 'official_docs',
+    url: s.url,
+    reason: `Fuente recomendada para profundizar en ${trend.title}.`,
+    summary: trend.summary,
+  }));
+
+  return {
+    projectId: trend.id,
+    projectName: trend.title,
+    repoRef: trend.categoryLabel,
+    generatedAt: new Date().toISOString(),
+    overview,
+    learningPath,
+    keyConcepts,
+    bibliography,
+    notebookLmText: formatNotebookLmStudyText(
+      trend.title,
+      trend.categoryLabel,
+      overview,
+      learningPath,
+      keyConcepts,
+      bibliography
+    ),
+  };
+}
+
+export async function generateTrendQuiz(
+  trend: AITrendItem,
+  studyBundle?: StudyBundle | null
+): Promise<QuizSession> {
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const prompt = `Genera una prueba práctica de 5 preguntas de opción múltiple (4 opciones cada una) en español para evaluar si el usuario entendió esta tecnología de IA:
+TENDENCIA: ${trend.title} (${trend.categoryLabel})
+RESUMEN: ${studyBundle?.overview || trend.summary}
+APLICACIÓN: ${trend.howToApply}
+
+Devuelve ÚNICAMENTE JSON válido:
+{
+  "questions": [
+    {
+      "id": "tq1",
+      "question": "...",
+      "options": ["Opción A", "Opción B", "Opción C", "Opción D"],
+      "correctIndex": 0,
+      "explanation": "...",
+      "relatedTopic": "..."
+    }
+  ]
+}`;
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        if (Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+          return {
+            id: `tquiz-${Date.now()}`,
+            projectId: trend.id,
+            projectName: trend.title,
+            generatedAt: new Date().toISOString(),
+            questions: parsed.questions,
+          };
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const questions: QuizQuestion[] = [
+    {
+      id: 'tq1',
+      question: `¿Cuál es el aporte principal de "${trend.title}"?`,
+      options: [
+        trend.whyItMatters,
+        'Eliminar por completo el uso de código fuente en aplicaciones web',
+        'Reemplazar la conexión a internet en el navegador',
+        'Aumentar el consumo de tokens sin mejorar la precisión',
+      ],
+      correctIndex: 0,
+      explanation: trend.whyItMatters,
+      relatedTopic: trend.categoryLabel,
+    },
+    {
+      id: 'tq2',
+      question: `¿Cómo se recomienda aplicar ${trend.categoryLabel} en tus proyectos personales?`,
+      options: [
+        trend.howToApply,
+        'Copiando archivos aleatorios sin definir objetivo ni permisos',
+        'Evitando cualquier formato estructurado o documentación',
+        'Ejecutándolo únicamente una vez al año sin pruebas',
+      ],
+      correctIndex: 0,
+      explanation: trend.howToApply,
+      relatedTopic: 'Aplicación práctica',
+    },
+    {
+      id: 'tq3',
+      question: '¿Por qué los patrones modernos como Skills y MCP ayudan a ahorrar tokens y mejorar resultados?',
+      options: [
+        'Porque cargan instrucciones y herramientas específicas solo cuando la tarea las necesita',
+        'Porque eliminan la memoria del modelo al responder',
+        'Porque convierten toda la aplicación en imágenes estáticas',
+        'Porque bloquean el acceso a APIs externas',
+      ],
+      correctIndex: 0,
+      explanation: 'La modularidad bajo demanda evita saturar el contexto con información irrelevante.',
+      relatedTopic: 'Eficiencia y contexto',
+    },
+    {
+      id: 'tq4',
+      question: 'Al evaluar una herramienta o modelo nuevo de IA para adoptarlo, ¿cuál es el mejor primer paso?',
+      options: [
+        'Probarlo en un flujo acotado midiendo precisión, velocidad y costo real de tokens',
+        'Reescribir todos los proyectos existentes el mismo día sin pruebas',
+        'Ignorar la documentación oficial y depender solo de rumores',
+        'Mezclar credenciales privadas directamente en el código del frontend',
+      ],
+      correctIndex: 0,
+      explanation: 'Validar en un piloto acotado reduce riesgos y confirma si aporta valor real.',
+      relatedTopic: 'Adopción técnica',
+    },
+  ];
+
+  return {
+    id: `tquiz-${Date.now()}`,
+    projectId: trend.id,
+    projectName: trend.title,
+    generatedAt: new Date().toISOString(),
+    questions,
+  };
+}
+

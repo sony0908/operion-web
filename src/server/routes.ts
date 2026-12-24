@@ -21,6 +21,9 @@ import {
   generateStudyBibliography,
   generateProjectQuiz,
   evaluateProjectQuiz,
+  searchAITrends,
+  generateTrendStudyBundle,
+  generateTrendQuiz,
 } from './aiAnalysis.js';
 
 export const apiRouter = Router();
@@ -383,6 +386,44 @@ apiRouter.post('/integrations/test-github', async (_req: Request, res: Response)
 apiRouter.get('/integrations/github/repos', async (_req: Request, res: Response) => {
   const repos = await fetchUserRepositories();
   res.json({ success: true, data: repos });
+});
+
+// --- IA NOVEDADES (TENDENCIAS IA + BIBLIOGRAFÍA NOTEBOOKLM + PRUEBAS) ---
+
+apiRouter.post('/ai-trends/search', async (req: Request, res: Response) => {
+  try {
+    const { category, query } = req.body || {};
+    const result = await searchAITrends({ category, query });
+    res.json({ success: true, data: result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+apiRouter.post('/ai-trends/study', async (req: Request, res: Response) => {
+  try {
+    const { trend } = req.body || {};
+    if (!trend) {
+      return res.status(400).json({ success: false, error: 'trend es requerido' });
+    }
+    const bundle = await generateTrendStudyBundle(trend);
+    res.json({ success: true, data: bundle });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+apiRouter.post('/ai-trends/quiz', async (req: Request, res: Response) => {
+  try {
+    const { trend, study_bundle } = req.body || {};
+    if (!trend) {
+      return res.status(400).json({ success: false, error: 'trend es requerido' });
+    }
+    const quiz = await generateTrendQuiz(trend, study_bundle);
+    res.json({ success: true, data: quiz });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // --- ACTIVIDAD / AUDITORÍA ---

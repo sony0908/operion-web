@@ -252,6 +252,22 @@ export interface QuizSession {
   evaluation?: QuizEvaluation;
 }
 
+export type AITrendCategory = 'all' | 'mcp' | 'skills' | 'agents' | 'connectors' | 'models';
+
+export interface AITrendItem {
+  id: string;
+  title: string;
+  category: Exclude<AITrendCategory, 'all'>;
+  categoryLabel: string;
+  summary: string;
+  whyItMatters: string;
+  howToApply: string;
+  difficulty: 'Básico' | 'Intermedio' | 'Avanzado';
+  stars?: number;
+  publishedAt: string;
+  sources: Array<{ title: string; url: string }>;
+}
+
 export interface ActivityLog {
   id: string;
   owner_id: string;
