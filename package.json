@@ -8,8 +8,11 @@
     "build": "vite build",
     "start": "tsx server.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist server.js functions/lib",
+    "lint": "tsc --noEmit",
+    "build:functions": "esbuild functions/src/index.ts --bundle --platform=node --target=node22 --format=cjs --outfile=functions/lib/index.js --external:firebase-functions --external:express --external:@google/genai --external:@supabase/supabase-js --external:dotenv",
+    "firebase:build": "npm run build && npm run build:functions",
+    "firebase:deploy": "npm run firebase:build && npx -y firebase-tools@latest deploy --only hosting,functions"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

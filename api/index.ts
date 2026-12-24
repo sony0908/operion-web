@@ -1,11 +1,13 @@
 import 'dotenv/config';
 import express from 'express';
 import { apiRouter } from '../src/server/routes.js';
+import { firebaseUsageMiddleware } from '../src/server/usageTracker.js';
 
 const app = express();
 
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+app.use(firebaseUsageMiddleware);
 
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');

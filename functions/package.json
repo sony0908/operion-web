@@ -1,0 +1,16 @@
+{
+  "name": "operion-functions",
+  "private": true,
+  "description": "Cloud Functions v2 backend para Operion (/api/**)",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@supabase/supabase-js": "^2.118.0",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "firebase-functions": "^6.3.2"
+  }
+}

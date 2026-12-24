@@ -9,6 +9,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { apiRouter } from './src/server/routes.js';
+import { firebaseUsageMiddleware } from './src/server/usageTracker.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +21,7 @@ async function startServer() {
   // Middleware para JSON con límite holgado para payloads de repositorios
   app.use(express.json({ limit: '20mb' }));
   app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+  app.use('/api', firebaseUsageMiddleware);
 
   // Cabeceras de seguridad y CORS para entorno de desarrollo y vista previa
   app.use((req, res, next) => {

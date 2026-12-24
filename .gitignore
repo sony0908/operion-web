@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+!functions/.env.example
+.firebase/
+functions/lib/
+firebase-debug.log
+firebase-debug.*.log

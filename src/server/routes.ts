@@ -7,6 +7,7 @@ import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { db, CURRENT_USER_ID } from './db.js';
+import { getFirebaseUsageSnapshot } from './usageTracker.js';
 import {
   testSupabaseConnection,
   testGitHubConnection,
@@ -388,4 +389,10 @@ apiRouter.get('/integrations/github/repos', async (_req: Request, res: Response)
 
 apiRouter.get('/activity', (_req: Request, res: Response) => {
   res.json({ success: true, data: db.activity_logs });
+});
+
+// --- CONSUMO CAPA GRATUITA FIREBASE BLAZE ---
+
+apiRouter.get('/usage/firebase', (_req: Request, res: Response) => {
+  res.json({ success: true, data: getFirebaseUsageSnapshot() });
 });

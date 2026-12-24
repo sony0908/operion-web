@@ -28,6 +28,7 @@ import { ProjectsControlView } from './components/ProjectsControlView';
 import { AILearningView } from './components/AILearningView';
 import { UserStudyView } from './components/UserStudyView';
 import { SettingsView } from './components/SettingsView';
+import { FirebaseQuotaBar } from './components/FirebaseQuotaBar';
 
 type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'settings';
 
@@ -360,8 +361,9 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-4">
-          <span className="hidden sm:inline text-xs font-medium text-[#7e8b9d] capitalize">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <FirebaseQuotaBar onNotify={showToast} />
+          <span className="hidden lg:inline text-xs font-medium text-[#7e8b9d] capitalize">
             {todayFormatted}
           </span>
           <button
