@@ -1,41 +1,112 @@
 @import "tailwindcss";
-@import url('https://fonts.googleapis.com/css2?family=Alex+Brush&family=Great+Vibes&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
-@theme {
-  --font-script: 'Alex Brush', 'Great Vibes', cursive;
-  --font-editorial: 'Plus Jakarta Sans', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
-  --color-matte-bg: #090a0d;
-  --color-matte-card: #131418;
-  --color-copper: #e58a5b;
-  --color-copper-peach: #f2996e;
-  --color-muted-text: #8a8d98;
-}
-
-/* Tipografía manuscrita de lujo para el logotipo de texto Operion */
-.font-operion-script {
-  font-family: 'Alex Brush', 'Great Vibes', cursive;
+:root {
+  --ink: #172334;
+  --muted: #7e8b9d;
+  --line: #e7ecf1;
+  --canvas: #f6f8fa;
+  --white: #ffffff;
+  --sidebar: #101d2d;
+  --teal: #13b8a6;
+  --teal-dark: #078e85;
+  --amber: #efaa3c;
+  --violet: #7566d7;
+  --pink: #e9679d;
 }
 
-/* Micro-etiquetas técnicas STEP 1, STEP 2, STEP 3 */
-.font-step-tag {
-  font-family: 'JetBrains Mono', monospace;
-  letter-spacing: 0.22em;
+* {
+  box-sizing: border-box;
 }
 
-/* Botón cálido exacto al de la referencia 'See Your Ritual ->' */
-.btn-ritual-copper {
-  background-color: #f2996e;
-  color: #090a0d;
-  font-weight: 600;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 4px 16px rgba(242, 153, 110, 0.25);
+html {
+  scroll-behavior: smooth;
 }
-.btn-ritual-copper:hover {
-  background-color: #e0895e;
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(242, 153, 110, 0.35);
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
-.btn-ritual-copper:active {
-  transform: scale(0.98);
+
+h1, h2, h3, .font-display {
+  font-family: "Outfit", "DM Sans", sans-serif;
+}
+
+/* Calendario 2x2 fiel a la estética de operion-app */
+.operion-calendar-card {
+  overflow: hidden;
+  border-radius: 17px;
+  background: #263342;
+  box-shadow: 0 16px 32px rgba(25, 42, 58, 0.13);
+}
+
+.operion-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 132px;
+  border-top: 4px solid #101a25;
+}
+
+.operion-calendar-day {
+  border-right: 3px solid #101a25;
+  border-bottom: 3px solid #101a25;
+  padding: 8px;
+  position: relative;
+  overflow: hidden;
+  background: #d6e1ed;
+  color: #172435;
+  transition: filter 0.15s ease;
+}
+
+.operion-calendar-day:nth-child(7n) {
+  border-right: 0;
+}
+
+.operion-calendar-day:hover {
+  filter: brightness(0.96);
+  z-index: 1;
+}
+
+.operion-calendar-day.work-day {
+  background: #ed8ebc;
+  color: #53122f;
+}
+
+.operion-calendar-day.rest-day {
+  background: #d4e0ed;
+  color: #172435;
+}
+
+.operion-calendar-day.muted-day {
+  background: #4d5b6c;
+  color: #ced7e1;
+}
+
+.operion-calendar-day.muted-day.work-day {
+  background: #76546a;
+  color: #ead5e0;
+}
+
+.operion-calendar-day.today {
+  outline: 4px solid #14b8a6;
+  outline-offset: -4px;
+}
+
+@media (max-width: 768px) {
+  .operion-calendar-grid {
+    grid-auto-rows: 92px;
+  }
+}
+
+/* Spinner sutil reutilizable */
+@keyframes operion-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.operion-spinner {
+  animation: operion-spin 0.85s linear infinite;
 }

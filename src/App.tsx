@@ -1,205 +1,522 @@
-/**
- * OPERION v1.1 - Minimalist Developer Control Center
- * Diseñado con estética Titanium / Graphite, marca oficial OPERION y navegación móvil ergonómica.
- */
-
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  FolderGit2,
-  ShieldCheck,
   BookOpen,
+  Brain,
+  CalendarDays,
+  FolderGit2,
+  Menu,
   Settings,
-  Sparkles,
-  Layers,
+  X,
 } from 'lucide-react';
+import type {
+  AILearningProfile,
+  GeneratedSkillDraft,
+  GitHubRepoSummary,
+  PersonalArea,
+  Project,
+  RepoReadResult,
+  ShiftSettings,
+} from './types';
+import {
+  formatChileDate,
+  loadCalendarState,
+  saveCalendarState,
+  todayISO,
+} from './utils/shifts';
+import { HomeCalendarView } from './components/HomeCalendarView';
+import { ProjectsControlView } from './components/ProjectsControlView';
+import { AILearningView } from './components/AILearningView';
+import { UserStudyView } from './components/UserStudyView';
+import { SettingsView } from './components/SettingsView';
 
-import { Project, Task } from './types';
-import { ProjectsTab } from './components/ProjectsTab';
-import { SanitizerTab } from './components/SanitizerTab';
-import { ObsidianTab } from './components/ObsidianTab';
-import { MigrationsTab } from './components/MigrationsTab';
+type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'settings';
+
+const AI_LEARNING_STORAGE_KEY = 'operion-ai-learning-v1';
+const STUDY_MASTERY_STORAGE_KEY = 'operion-study-mastery-v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'projects' | 'sanitizer' | 'obsidian' | 'system'>('projects');
+  const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Estado local del calendario de turnos 2x2 (compatible con operion-app)
+  const [calendarState, setCalendarState] = useState(() => loadCalendarState());
+
+  // Estado de proyectos y repos de GitHub
   const [projects, setProjects] = useState<Project[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [githubRepos, setGithubRepos] = useState<GitHubRepoSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
-  const [loading, setLoading] = useState<boolean>(true);
+  const [notesRecordedCount, setNotesRecordedCount] = useState(0);
 
-  const fetchGlobalData = async () => {
+  // Estado de IA Aprendizaje
+  const [aiProfile, setAiProfile] = useState<AILearningProfile | null>(() => {
     try {
-      setLoading(true);
-      const resProj = await fetch('/api/v1/projects');
-      const dataProj = await resProj.json();
-      if (dataProj.success) {
-        setProjects(dataProj.data);
-        if (!selectedProjectId && dataProj.data.length > 0) {
-          setSelectedProjectId(dataProj.data[0].id);
-        }
-      }
+      const saved = localStorage.getItem(AI_LEARNING_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [analyzingAI, setAnalyzingAI] = useState(false);
+  const [analyzeStage, setAnalyzeStage] = useState('');
 
-      const resTasks = await fetch('/api/v1/projects/p-hospital-001/tasks');
-      const dataTasks = await resTasks.json();
-      if (dataTasks.success) {
-        setTasks(dataTasks.data);
+  // Estado de dominio personal por proyecto (sección Aprendizaje 📚)
+  const [masteryByProject, setMasteryByProject] = useState<Record<string, number>>(() => {
+    try {
+      const saved = localStorage.getItem(STUDY_MASTERY_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  // Toast estilo operion-app
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((curr) => (curr === msg ? null : curr));
+    }, 3000);
+  };
+
+  useEffect(() => {
+    saveCalendarState(calendarState);
+  }, [calendarState]);
+
+  useEffect(() => {
+    if (aiProfile) {
+      try {
+        localStorage.setItem(AI_LEARNING_STORAGE_KEY, JSON.stringify(aiProfile));
+      } catch {
+        // ignore
       }
-    } catch (e: any) {
-      console.error('Error fetching global state:', e);
+    }
+  }, [aiProfile]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STUDY_MASTERY_STORAGE_KEY, JSON.stringify(masteryByProject));
+    } catch {
+      // ignore
+    }
+  }, [masteryByProject]);
+
+  // Cargar proyectos y repositorios al iniciar
+  useEffect(() => {
+    let cancelled = false;
+
+    const initData = async () => {
+      try {
+        const [projRes, reposRes] = await Promise.all([
+          fetch('/api/v1/projects').then((r) => r.json()).catch(() => null),
+          fetch('/api/v1/integrations/github/repos').then((r) => r.json()).catch(() => null),
+        ]);
+
+        if (cancelled) return;
+
+        const apiProjects: Project[] = projRes?.success ? projRes.data || [] : [];
+        const repos: GitHubRepoSummary[] = reposRes?.success ? reposRes.data || [] : [];
+        setGithubRepos(repos);
+
+        // Fusionar proyectos con repos públicos principales si aún no existen
+        const merged: Project[] = [...apiProjects];
+        const existingSlugs = new Set(merged.map((p) => p.slug.toLowerCase()));
+
+        for (const repo of repos.slice(0, 8)) {
+          const slug = repo.name.toLowerCase();
+          if (!existingSlugs.has(slug)) {
+            merged.push({
+              id: `gh-${slug}`,
+              owner_id: 'local',
+              name: repo.name,
+              slug,
+              description: repo.description || `Repositorio GitHub ${repo.full_name}`,
+              purpose: repo.description || `Proyecto en ${repo.language || 'Web'} (${repo.full_name})`,
+              status: 'active',
+              repo_ref: repo.full_name,
+              created_at: repo.updated_at,
+              updated_at: repo.updated_at,
+            });
+            existingSlugs.add(slug);
+          }
+        }
+
+        if (merged.length === 0) {
+          merged.push({
+            id: 'p-operion-web',
+            owner_id: 'local',
+            name: 'operion-web',
+            slug: 'operion-web',
+            description: 'Centro de control personal y técnico Operion',
+            purpose: 'Unificar calendario de turnos 2×2, proyectos con IA y aprendizaje.',
+            status: 'active',
+            repo_ref: 'sony0908/operion-web',
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          });
+        }
+
+        setProjects(merged);
+        setSelectedProjectId((prev) => prev || merged[0].id);
+      } catch {
+        // fallback silencioso
+      }
+    };
+
+    initData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Ejecutar análisis inicial de IA Aprendizaje si aún no existe perfil guardado
+  const runAILearningAnalysis = async () => {
+    setAnalyzingAI(true);
+    setAnalyzeStage('Escaneando tus repositorios de GitHub y proyectos activos...');
+    const t1 = setTimeout(() => {
+      setAnalyzeStage('Extrayendo patrones repetidos de tu forma de trabajar...');
+    }, 700);
+    const t2 = setTimeout(() => {
+      setAnalyzeStage('Calculando nivel de autonomía para creación de skills personalizadas...');
+    }, 1400);
+
+    try {
+      const res = await fetch('/api/v1/ai-learning/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repos: githubRepos,
+          notesCount: notesRecordedCount,
+          tasksCount: calendarState.tasks.length,
+          existingProfile: aiProfile,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setAiProfile(data.data);
+        showToast('Perfil de IA Aprendizaje actualizado.');
+      }
+    } catch {
+      showToast('No se pudo actualizar IA Aprendizaje.');
     } finally {
-      setLoading(false);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      setAnalyzingAI(false);
     }
   };
 
   useEffect(() => {
-    fetchGlobalData();
-  }, []);
+    if (activeView === 'ai-learning' && !aiProfile && !analyzingAI) {
+      runAILearningAnalysis();
+    }
+  }, [activeView]);
 
-  const handleSelectProjectForAnalysis = (projId: string) => {
-    setSelectedProjectId(projId);
-    setActiveTab('projects');
+  const handleUpdateShiftSettings = (next: ShiftSettings) => {
+    setCalendarState((prev) => ({ ...prev, shiftSettings: next }));
+  };
+
+  const handleAddCalendarEntry = (entry: {
+    type: 'task' | 'reminder';
+    title: string;
+    area: PersonalArea;
+    dateTime: string;
+  }) => {
+    const newId = Date.now() + Math.floor(Math.random() * 1000);
+    if (entry.type === 'task') {
+      const due = entry.dateTime ? entry.dateTime.slice(0, 10) : todayISO();
+      setCalendarState((prev) => ({
+        ...prev,
+        tasks: [{ id: newId, title: entry.title, area: entry.area, due, done: false }, ...prev.tasks],
+      }));
+      showToast('Tarea añadida al calendario.');
+    } else {
+      const when = entry.dateTime
+        ? new Date(entry.dateTime).toISOString()
+        : new Date(Date.now() + 3600000).toISOString();
+      setCalendarState((prev) => ({
+        ...prev,
+        reminders: [...prev.reminders, { id: newId, title: entry.title, area: entry.area, when }],
+      }));
+      showToast('Recordatorio añadido al calendario.');
+    }
+  };
+
+  const handleCreateProject = async (payload: { name: string; purpose: string; repo_ref?: string }) => {
+    try {
+      const res = await fetch('/api/v1/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        const created: Project = { ...data.data, repo_ref: payload.repo_ref || data.data.repo_ref };
+        setProjects((prev) => [created, ...prev]);
+        setSelectedProjectId(created.id);
+        showToast(`Proyecto "${created.name}" creado.`);
+      }
+    } catch {
+      showToast('Error al crear el proyecto.');
+    }
+  };
+
+  const handleUpdateProjectContext = (projectId: string, result: RepoReadResult) => {
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.id === projectId ? { ...p, compact_context: result.compactContext, repo_ref: result.repoRef } : p
+      )
+    );
+  };
+
+  const handleTogglePattern = (areaId: string, patternId: string) => {
+    setAiProfile((prev) => {
+      if (!prev) return prev;
+      const areas = prev.areas.map((area) => {
+        if (area.id !== areaId) return area;
+        const patterns = area.patterns.map((p) =>
+          p.id === patternId ? { ...p, confirmed: !p.confirmed } : p
+        );
+        const confirmedCount = patterns.filter((p) => p.confirmed).length;
+        const baseScore =
+          34 + confirmedCount * 15 + Math.min(18, area.evidenceCount * 2) - area.gaps.length * 5;
+        const learnedPct = Math.max(25, Math.min(96, baseScore));
+        return {
+          ...area,
+          patterns,
+          learnedPct,
+          remainingPct: 100 - learnedPct,
+          readyForSkill: learnedPct >= 70,
+        };
+      });
+      const overallAutonomyPct = Math.round(
+        areas.reduce((acc, a) => acc + a.learnedPct, 0) / Math.max(1, areas.length)
+      );
+      return { ...prev, areas, overallAutonomyPct, updatedAt: new Date().toISOString() };
+    });
+  };
+
+  const handleSkillGenerated = (areaId: string, draft: GeneratedSkillDraft) => {
+    setAiProfile((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        areas: prev.areas.map((a) => (a.id === areaId ? { ...a, skillDraft: draft } : a)),
+      };
+    });
+  };
+
+  const learnedRules = useMemo(() => {
+    if (!aiProfile) return [];
+    return aiProfile.areas.flatMap((a) => a.patterns.filter((p) => p.confirmed).map((p) => p.rule));
+  }, [aiProfile]);
+
+  const todayFormatted = useMemo(
+    () => formatChileDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long' }),
+    []
+  );
+
+  const navItems: Array<{ id: ActiveView; label: string; icon: React.ComponentType<any>; badge?: string }> = [
+    { id: 'home', label: 'Inicio', icon: CalendarDays },
+    { id: 'projects', label: 'Proyectos', icon: FolderGit2, badge: String(projects.length || '') },
+    {
+      id: 'ai-learning',
+      label: 'IA Aprendizaje',
+      icon: Brain,
+      badge: aiProfile ? `${aiProfile.overallAutonomyPct}%` : undefined,
+    },
+    { id: 'study', label: 'Aprendizaje', icon: BookOpen },
+    { id: 'settings', label: 'Ajustes', icon: Settings },
+  ];
+
+  const handleSelectNav = (id: ActiveView) => {
+    setActiveView(id);
+    setDrawerOpen(false);
   };
 
   return (
-    <div className="min-h-screen bg-[#08090c] text-zinc-100 flex flex-col font-sans selection:bg-amber-500/20 pb-20 antialiased relative overflow-x-hidden">
-      
-      {/* ======================================================== */}
-      {/* LOGOTIPO OFICIAL OPERION DE FONDO (LISO Y VISIBLE)       */}
-      {/* ======================================================== */}
-      <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-0 overflow-hidden">
-        <img
-          src="/operion-logo.png"
-          alt="OPERION Logo"
-          className="w-[460px] max-w-[88vw] object-contain opacity-35 filter contrast-125 transition-opacity duration-700"
-        />
-      </div>
+    <div className="min-h-screen bg-[#f6f8fa] text-[#172334] flex flex-col">
+      {/* Topbar limpia con botón hamburguesa siempre accesible */}
+      <header className="sticky top-0 z-30 h-[68px] px-4 sm:px-8 border-b border-[#e7ecf1] bg-white/90 backdrop-blur-md flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Abrir menú lateral"
+            className="w-10 h-10 rounded-xl border border-[#e7ecf1] bg-[#f6f8fa] hover:bg-[#eaf3f7] text-[#172334] grid place-items-center transition cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
 
-      {/* ======================================================== */}
-      {/* HEADER SUPERIOR ELEGANTE (SIN RECUADRO OP, SCRIPT FONT)   */}
-      {/* ======================================================== */}
-      <header className="bg-[#090a0d]/85 backdrop-blur-md border-b border-white/[0.04] sticky top-0 z-40">
-        <div className="max-w-xl mx-auto px-5">
-          <div className="flex items-center justify-between h-16">
-            
-            {/* Nombre Operion en tipografía mano escrita elegante (Alex Brush / Great Vibes) */}
-            <div className="flex items-center gap-2">
-              <span className="font-operion-script text-3xl sm:text-4xl text-zinc-100 font-normal tracking-wide drop-shadow-sm select-none leading-none pt-1">
-                Operion
-              </span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/90 ml-0.5 mt-2 shadow-[0_0_8px_rgba(52,211,153,0.6)]" title="Sistema conectado & en línea" />
-            </div>
+          <button
+            type="button"
+            onClick={() => setActiveView('home')}
+            className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer"
+          >
+            <span className="w-8 h-8 rounded-[10px] grid place-items-center text-white font-display font-bold text-lg bg-gradient-to-br from-[#16c5b2] to-[#078f86]">
+              O
+            </span>
+            <span className="font-display font-bold text-2xl tracking-[-1px] text-[#172334]">
+              operion
+            </span>
+          </button>
+        </div>
 
-            {/* Navegación Desktop */}
-            <nav className="hidden sm:flex items-center space-x-1 text-xs">
-              <button
-                onClick={() => setActiveTab('projects')}
-                className={`px-3 py-1.5 rounded-xl transition ${
-                  activeTab === 'projects'
-                    ? 'bg-[#18191f] text-white font-medium border border-white/[0.08]'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Proyectos
-              </button>
-              <button
-                onClick={() => setActiveTab('sanitizer')}
-                className={`px-3 py-1.5 rounded-xl transition ${
-                  activeTab === 'sanitizer'
-                    ? 'bg-[#18191f] text-white font-medium border border-white/[0.08]'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Sanitización
-              </button>
-              <button
-                onClick={() => setActiveTab('obsidian')}
-                className={`px-3 py-1.5 rounded-xl transition ${
-                  activeTab === 'obsidian'
-                    ? 'bg-[#18191f] text-white font-medium border border-white/[0.08]'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Obsidian
-              </button>
-              <button
-                onClick={() => setActiveTab('system')}
-                className={`px-3 py-1.5 rounded-xl transition ${
-                  activeTab === 'system'
-                    ? 'bg-[#18191f] text-white font-medium border border-white/[0.08]'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Ajustes
-              </button>
-            </nav>
-
-          </div>
+        <div className="flex items-center gap-4">
+          <span className="hidden sm:inline text-xs font-medium text-[#7e8b9d] capitalize">
+            {todayFormatted}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveView('settings')}
+            aria-label="Perfil de Erick"
+            className="w-9 h-9 rounded-full bg-[#6555c8] text-white text-sm font-bold grid place-items-center cursor-pointer"
+          >
+            E
+          </button>
         </div>
       </header>
 
-      {/* ======================================================== */}
-      {/* CONTENIDO PRINCIPAL                                      */}
-      {/* ======================================================== */}
-      <main className="flex-1 max-w-xl w-full mx-auto px-4 py-4 relative z-10">
-        {activeTab === 'projects' && (
-          <ProjectsTab
-            projects={projects}
-            tasks={tasks}
-            onProjectCreated={fetchGlobalData}
-            onSelectProjectForAnalysis={handleSelectProjectForAnalysis}
+      {/* Menú lateral tipo hamburguesa (Drawer oscuro fiel a operion-app) */}
+      {drawerOpen && (
+        <div
+          onClick={() => setDrawerOpen(false)}
+          className="fixed inset-0 z-40 bg-[#101d2d]/45 backdrop-blur-[1px] transition-opacity"
+        />
+      )}
+
+      <aside
+        aria-label="Menú lateral Operion"
+        className={`fixed top-0 left-0 z-50 h-full w-[264px] bg-[#101d2d] text-[#c6d0dc] p-6 flex flex-col shadow-2xl transition-transform duration-200 ease-out ${
+          drawerOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex items-center justify-between pb-7">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-[10px] grid place-items-center text-white font-display font-bold text-lg bg-gradient-to-br from-[#16c5b2] to-[#078f86]">
+              O
+            </span>
+            <span className="font-display font-bold text-2xl tracking-[-1px] text-white">
+              operion
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Cerrar menú"
+            className="w-8 h-8 rounded-lg bg-[#1b2b3d] text-[#c6d0dc] hover:text-white grid place-items-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="grid gap-1.5">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectNav(item.id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] text-sm font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-[#183a48] text-[#55dacd] font-semibold'
+                    : 'text-[#9dacbd] hover:text-[#eaf3f7] hover:bg-[#1b2b3d]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+                {item.badge && (
+                  <span className="ml-auto text-[11px] font-bold bg-[#2a4052] text-[#d8e5ec] rounded-full px-2 py-0.5">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto pt-6 border-t border-[#1e3146] space-y-2">
+          <div className="text-[11px] text-[#718197] flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#45d3a7] inline-block" />
+            Guardado en este dispositivo
+          </div>
+          <p className="text-[10px] text-[#5c6f85] m-0">
+            Operion v2 · Turnos, Proyectos e IA
+          </p>
+        </div>
+      </aside>
+
+      {/* Contenido principal */}
+      <main className="flex-1 min-w-0">
+        {activeView === 'home' && (
+          <HomeCalendarView
+            shiftSettings={calendarState.shiftSettings}
+            tasks={calendarState.tasks}
+            reminders={calendarState.reminders}
+            onUpdateShiftSettings={handleUpdateShiftSettings}
+            onAddEntry={handleAddCalendarEntry}
+            onNotify={showToast}
           />
         )}
-        {activeTab === 'sanitizer' && <SanitizerTab />}
-        {activeTab === 'obsidian' && (
-          <ObsidianTab projects={projects} onDocumentExported={fetchGlobalData} />
+
+        {activeView === 'projects' && (
+          <ProjectsControlView
+            projects={projects}
+            githubRepos={githubRepos}
+            selectedProjectId={selectedProjectId}
+            learnedRules={learnedRules}
+            onSelectProject={setSelectedProjectId}
+            onCreateProject={handleCreateProject}
+            onUpdateProjectContext={handleUpdateProjectContext}
+            onNoteRecorded={() => setNotesRecordedCount((c) => c + 1)}
+            onNotify={showToast}
+          />
         )}
-        {activeTab === 'system' && <MigrationsTab onRefreshAll={fetchGlobalData} />}
+
+        {activeView === 'ai-learning' && (
+          <AILearningView
+            profile={aiProfile}
+            analyzing={analyzingAI}
+            analyzeStage={analyzeStage}
+            onRunAnalysis={runAILearningAnalysis}
+            onTogglePattern={handleTogglePattern}
+            onSkillGenerated={handleSkillGenerated}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeView === 'study' && (
+          <UserStudyView
+            projects={projects}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={setSelectedProjectId}
+            masteryByProject={masteryByProject}
+            onUpdateMastery={(projectId, scorePct) =>
+              setMasteryByProject((prev) => ({ ...prev, [projectId]: scorePct }))
+            }
+            onNotify={showToast}
+          />
+        )}
+
+        {activeView === 'settings' && (
+          <SettingsView
+            shiftSettings={calendarState.shiftSettings}
+            onUpdateShiftSettings={handleUpdateShiftSettings}
+            onNotify={showToast}
+          />
+        )}
       </main>
 
-      {/* ======================================================== */}
-      {/* BARRA INFERIOR MÓVIL MATE                                */}
-      {/* ======================================================== */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-[#0e0f14]/95 backdrop-blur-md border-t border-white/[0.06] px-6 py-2.5 flex items-center justify-between z-40 max-w-xl mx-auto text-[11px] font-medium shadow-[0_-8px_24px_rgba(0,0,0,0.5)]">
-        <button
-          onClick={() => setActiveTab('projects')}
-          className={`flex flex-col items-center gap-1 transition ${
-            activeTab === 'projects' ? 'text-amber-400 font-bold' : 'text-zinc-500 hover:text-zinc-300'
-          }`}
-        >
-          <FolderGit2 className="w-4 h-4" />
-          <span>Proyectos</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('sanitizer')}
-          className={`flex flex-col items-center gap-1 transition ${
-            activeTab === 'sanitizer' ? 'text-amber-400 font-bold' : 'text-zinc-500 hover:text-zinc-300'
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>Sanitización</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('obsidian')}
-          className={`flex flex-col items-center gap-1 transition ${
-            activeTab === 'obsidian' ? 'text-amber-400 font-bold' : 'text-zinc-500 hover:text-zinc-300'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          <span>Obsidian</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('system')}
-          className={`flex flex-col items-center gap-1 transition ${
-            activeTab === 'system' ? 'text-amber-400 font-bold' : 'text-zinc-500 hover:text-zinc-300'
-          }`}
-        >
-          <Settings className="w-4 h-4" />
-          <span>Ajustes</span>
-        </button>
-      </nav>
-
+      {/* Toast estilo operion-app */}
+      <div
+        role="status"
+        className={`fixed left-1/2 bottom-6 z-50 -translate-x-1/2 rounded-lg bg-[#172536] text-white px-4 py-2.5 text-xs font-medium shadow-xl transition-all duration-200 ${
+          toastMsg ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6 pointer-events-none'
+        }`}
+      >
+        {toastMsg}
+      </div>
     </div>
   );
 }

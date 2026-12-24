@@ -1,8 +1,39 @@
-export type PrivacyTier = 'personal' | 'institutional';
 export type ProjectStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked' | 'done';
 export type TaskPriority = 'low' | 'medium' | 'high' | 'critical';
-export type SyncStatus = 'pending' | 'syncing' | 'synced' | 'failed' | 'manual_required';
+
+export type ShiftCycle = 'day1' | 'day2' | 'rest1' | 'rest2';
+export type PersonalArea = 'personal' | 'work' | 'university' | 'health';
+
+export interface ShiftSettings {
+  anchorDate: string;
+  anchorCycle: ShiftCycle;
+  workStart: string;
+  workEnd: string;
+}
+
+export interface PersonalTask {
+  id: number;
+  title: string;
+  area: PersonalArea;
+  due: string;
+  done: boolean;
+}
+
+export interface PersonalReminder {
+  id: number;
+  title: string;
+  area: PersonalArea;
+  when: string;
+}
+
+export interface ProjectCompactContext {
+  stack: string[];
+  architecture: string;
+  keyFiles: string[];
+  openDecisions: string[];
+  lastRepoReadAt: string | null;
+}
 
 export interface Project {
   id: string;
@@ -12,7 +43,8 @@ export interface Project {
   description: string;
   purpose: string;
   status: ProjectStatus;
-  privacy_tier: PrivacyTier;
+  repo_ref?: string;
+  compact_context?: ProjectCompactContext;
   created_at: string;
   updated_at: string;
 }
@@ -30,11 +62,26 @@ export interface Task {
   updated_at: string;
 }
 
-export interface MigrationFile {
-  filename: string;
-  applied: boolean;
-  sql: string;
-  sizeBytes: number;
+export interface ProjectNote {
+  id: string;
+  project_id: string;
+  author: 'user';
+  note_type: 'idea' | 'note' | 'fix';
+  content: string;
+  ai_response?: string;
+  read_repo_used?: boolean;
+  ai_status: 'pending' | 'answered';
+  created_at: string;
+}
+
+export interface GitHubRepoSummary {
+  name: string;
+  full_name: string;
+  description: string | null;
+  language: string | null;
+  default_branch: string;
+  private: boolean;
+  updated_at: string;
 }
 
 export interface AnalysisFinding {
@@ -44,20 +91,6 @@ export interface AnalysisFinding {
   rationale?: string;
   reason?: string;
   evidencePath?: string;
-  lineRange?: string;
-}
-
-export interface AnalysisJob {
-  id: string;
-  project_id: string;
-  status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
-  analysis_type: string;
-  repository_revision: string | null;
-  sanitization_applied: boolean;
-  requested_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-  error_summary: string | null;
 }
 
 export interface RiskFinding {
@@ -67,85 +100,122 @@ export interface RiskFinding {
   recommendation: string;
 }
 
-export interface MissingFinding {
-  item: string;
-  impact: string;
-  suggestion: string;
-}
-
-export interface ImprovementFinding {
-  item: string;
-  category: string;
-  rationale: string;
-}
-
 export interface SuggestedTask {
   title: string;
   priority: TaskPriority;
   reason: string;
 }
 
-export interface ProjectNote {
-  id: string;
-  project_id: string;
-  author: 'user';
-  note_type: 'idea' | 'note' | 'fix';
-  content: string;
-  ai_response?: string;
-  ai_status: 'pending' | 'answered';
-  created_at: string;
-}
-
-export interface AnalysisResult {
-  id: string;
-  job_id: string;
-  result_type: string;
+export interface RepoReadResult {
+  repoRef: string;
+  branch: string;
+  filesInspected: string[];
+  totalFilesInTree: number;
+  compactContext: ProjectCompactContext;
+  summary: string;
   observed: AnalysisFinding[];
-  inferred: AnalysisFinding[];
-  unknown: AnalysisFinding[];
-  risks?: RiskFinding[];
-  missing?: MissingFinding[];
-  improvements?: ImprovementFinding[];
-  suggestedTasks?: SuggestedTask[];
-  evidence: Record<string, any>;
-  confidence: number;
-  created_at: string;
+  risks: RiskFinding[];
+  suggestedTasks: SuggestedTask[];
+  readAt: string;
 }
 
-export interface DocumentRecord {
+export interface LearnedPattern {
   id: string;
-  project_id: string;
-  destination: 'obsidian' | 'notebooklm';
-  document_type: string;
-  title: string;
-  target_path: string;
-  content_markdown: string;
-  version: number;
-  export_status: SyncStatus;
-  error_summary: string | null;
-  created_at: string;
-  updated_at: string;
+  rule: string;
+  confirmed: boolean;
 }
 
-export interface LearningPackage {
+export interface GeneratedSkillDraft {
+  name: string;
+  areaName: string;
+  capabilitiesSummary: string;
+  skillContent: string;
+  notebookLmReport: string;
+  generatedAt: string;
+}
+
+export interface LearningArea {
   id: string;
-  project_id: string;
+  name: string;
+  description: string;
+  learnedPct: number;
+  remainingPct: number;
+  evidenceCount: number;
+  patterns: LearnedPattern[];
+  gaps: string[];
+  readyForSkill: boolean;
+  skillDraft?: GeneratedSkillDraft;
+}
+
+export interface ToolUsageMetric {
+  name: string;
+  count: number;
+  pct: number;
+  category: string;
+}
+
+export interface AILearningProfile {
+  updatedAt: string;
+  reposScanned: number;
+  notesAnalyzed: number;
+  overallAutonomyPct: number;
+  topTools: ToolUsageMetric[];
+  areas: LearningArea[];
+}
+
+export interface BibliographySource {
   title: string;
-  manifest: {
-    origin_project: string;
-    educational_goal: string;
-    topics: string[];
-    prerequisites: string[];
-    sources: string[];
-    version: string;
-    created_date: string;
-  };
-  external_notebook_id: string | null;
-  external_sources: Array<{ id: string; name: string; status: string }>;
-  import_status: SyncStatus;
-  error_summary: string | null;
-  created_at: string;
-  updated_at: string;
+  type: 'official_docs' | 'repo_file' | 'concept_guide' | 'architecture';
+  url?: string;
+  reason: string;
+  summary: string;
+}
+
+export interface StudyBundle {
+  projectId: string;
+  projectName: string;
+  repoRef: string;
+  generatedAt: string;
+  overview: string;
+  learningPath: string[];
+  keyConcepts: Array<{ term: string; explanation: string }>;
+  bibliography: BibliographySource[];
+  notebookLmText: string;
+}
+
+export interface QuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  relatedTopic: string;
+}
+
+export interface QuizEvaluation {
+  scorePct: number;
+  correctCount: number;
+  totalQuestions: number;
+  feedback: string;
+  topicsToReview: string[];
+  results: Array<{
+    questionId: string;
+    selectedIndex: number;
+    correctIndex: number;
+    isCorrect: boolean;
+    explanation: string;
+    relatedTopic: string;
+  }>;
+  evaluatedAt: string;
+}
+
+export interface QuizSession {
+  id: string;
+  projectId: string;
+  projectName: string;
+  generatedAt: string;
+  questions: QuizQuestion[];
+  evaluation?: QuizEvaluation;
 }
 
 export interface ActivityLog {

@@ -1,0 +1,114 @@
+import type { PersonalArea, PersonalReminder, PersonalTask, ShiftCycle, ShiftSettings } from '../types';
+
+export const SHIFT_STORE_KEY = 'operion-dashboard-v1';
+
+export function toISO(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function todayISO(): string {
+  return toISO(new Date());
+}
+
+export function plusDaysISO(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return toISO(d);
+}
+
+/**
+ * Construye fecha local a las 12:00 para evitar desfases por cambio de horario en Chile.
+ */
+export function parseLocalDate(value: string): Date {
+  return new Date(`${value}T12:00:00`);
+}
+
+export function dateKeyFromDateTime(dateTime: string): string {
+  return toISO(new Date(dateTime));
+}
+
+export function formatChileDate(date: Date, opts: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat('es-CL', opts).format(date);
+}
+
+export function cycleIndex(cycle: ShiftCycle): number {
+  return { day1: 0, day2: 1, rest1: 2, rest2: 3 }[cycle] ?? 0;
+}
+
+export function cycleLabel(cycle: ShiftCycle): string {
+  return { day1: 'Día 1', day2: 'Día 2', rest1: 'Libre 1', rest2: 'Libre 2' }[cycle] ?? 'Día 1';
+}
+
+export function shiftForDate(dateString: string, settings: ShiftSettings): string {
+  const anchor = parseLocalDate(settings.anchorDate);
+  const target = parseLocalDate(dateString);
+  const diff = Math.round((target.getTime() - anchor.getTime()) / 86400000);
+  const slot = (((diff + cycleIndex(settings.anchorCycle)) % 4) + 4) % 4;
+  return ['Día 1', 'Día 2', 'Libre 1', 'Libre 2'][slot];
+}
+
+export function isWorkShift(dateString: string, settings: ShiftSettings): boolean {
+  const s = shiftForDate(dateString, settings);
+  return s === 'Día 1' || s === 'Día 2';
+}
+
+export function areaLabel(area: PersonalArea): string {
+  return { work: 'Trabajo', personal: 'Personal', university: 'Universidad', health: 'Salud' }[area] || 'Personal';
+}
+
+export interface LocalCalendarState {
+  tasks: PersonalTask[];
+  reminders: PersonalReminder[];
+  shiftSettings: ShiftSettings;
+}
+
+export function getDefaultCalendarState(): LocalCalendarState {
+  const d2 = new Date();
+  d2.setDate(d2.getDate() + 2);
+  d2.setHours(9, 45, 0, 0);
+
+  return {
+    tasks: [
+      { id: 1, title: 'Preparar colación para el turno', area: 'work', due: todayISO(), done: false },
+      { id: 2, title: 'Revisar pendientes de proyectos', area: 'personal', due: plusDaysISO(1), done: false },
+    ],
+    reminders: [
+      { id: 11, title: 'Revisar relevo de turno', area: 'work', when: d2.toISOString() },
+    ],
+    shiftSettings: {
+      anchorDate: todayISO(),
+      anchorCycle: 'day1',
+      workStart: '08:00',
+      workEnd: '20:00',
+    },
+  };
+}
+
+export function loadCalendarState(): LocalCalendarState {
+  const defaults = getDefaultCalendarState();
+  try {
+    const raw = localStorage.getItem(SHIFT_STORE_KEY);
+    if (!raw) return defaults;
+    const saved = JSON.parse(raw);
+    return {
+      tasks: Array.isArray(saved.tasks) ? saved.tasks : defaults.tasks,
+      reminders: Array.isArray(saved.reminders) ? saved.reminders : defaults.reminders,
+      shiftSettings: {
+        ...defaults.shiftSettings,
+        ...(saved.shiftSettings || {}),
+      },
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveCalendarState(state: LocalCalendarState): void {
+  try {
+    localStorage.setItem(SHIFT_STORE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}

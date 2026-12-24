@@ -1,409 +1,962 @@
 /**
- * OPERION AI Analysis Engine (Sección 4.4, 11 y 15)
- * Utiliza @google/genai con gemini-3.8-flash y contexto extenso.
- * Conecta con GitHub de solo lectura, sanitiza código y clasifica en Observado / Inferido / Desconocido.
+ * OPERION AI Engine v2
+ * - Contexto ultracompacto en JSON (ahorro de tokens)
+ * - Lectura explícita de repositorio en GitHub bajo demanda
+ * - Motor de IA Aprendizaje (perfil de trabajo + generación de skills personalizadas)
+ * - Motor de Aprendizaje del Usuario (bibliografía para NotebookLM + pruebas interactivas)
  */
 
 import { GoogleGenAI } from '@google/genai';
-import { sanitizeContent, SanitizationFinding } from './sanitization.js';
-import { db, CURRENT_USER_ID, AnalysisResult, DocumentRecord } from './db.js';
+import { db, CURRENT_USER_ID } from './db.js';
+import { fetchGitHubRepoSnapshot, fetchUserRepositories, RepoSnapshot } from './integrations.js';
+import type {
+  AILearningProfile,
+  GeneratedSkillDraft,
+  GitHubRepoSummary,
+  LearningArea,
+  Project,
+  ProjectCompactContext,
+  QuizEvaluation,
+  QuizQuestion,
+  QuizSession,
+  RepoReadResult,
+  StudyBundle,
+} from '../types.js';
 
-export interface RunAnalysisOptions {
-  projectId: string;
-  repoReference?: string; // ej: "sony0908/avisos-hospital"
-  analysisType: string;
-  sampleCodePayload?: string;
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({ apiKey });
 }
 
-export interface AnalysisExecutionResponse {
-  success: boolean;
-  blocked?: boolean;
-  error?: string;
-  jobId?: string;
-  result?: AnalysisResult;
-  sanitizationReport?: {
-    findings: SanitizationFinding[];
-    warnings: string[];
-  };
+function getGeminiModel(): string {
+  return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 }
 
-export async function executeAiRepositoryAnalysis(
-  options: RunAnalysisOptions
-): Promise<AnalysisExecutionResponse> {
-  const project = db.getProjectById(options.projectId, CURRENT_USER_ID);
-  if (!project) {
-    return { success: false, error: 'Proyecto no encontrado en OPERION' };
-  }
+function buildCompactRepoText(snapshot: RepoSnapshot): string {
+  const filesSummary = snapshot.filesContent
+    .map((f) => `[${f.path}]\n${f.content.slice(0, 1800)}`)
+    .join('\n\n');
+  return JSON.stringify({
+    repo: snapshot.repoRef,
+    branch: snapshot.branch,
+    totalFiles: snapshot.totalFilesInTree,
+    treeSample: snapshot.treePaths.slice(0, 35),
+  }) + '\n\n' + filesSummary;
+}
 
-  // 1. Obtener archivos reales del repositorio de GitHub si hay token y referencia
-  let codeContext = options.sampleCodePayload || '';
-  const repoRef =
-    options.repoReference ||
-    db.project_integrations.find((pi) => pi.project_id === project.id)?.external_reference;
-
-  const githubToken = process.env.GITHUB_TOKEN;
-
-  if (repoRef && githubToken) {
+function inferStackFromSnapshot(snapshot: RepoSnapshot | null, fallbackName: string): string[] {
+  if (!snapshot) return ['TypeScript', 'Web'];
+  const pkg = snapshot.filesContent.find((f) => f.path.toLowerCase().endsWith('package.json'));
+  const stack = new Set<string>();
+  if (pkg) {
     try {
-      // Obtener árbol del repositorio
-      const treeRes = await fetch(
-        `https://api.github.com/repos/${repoRef}/git/trees/main?recursive=1`,
-        {
-          signal: AbortSignal.timeout(6000),
-          headers: {
-            Authorization: `Bearer ${githubToken}`,
-            'User-Agent': 'OPERION-App-v1.1',
-            Accept: 'application/vnd.github+json',
-          },
-        }
-      ).catch(() => null);
-
-      if (treeRes && treeRes.ok) {
-        const treeData = await treeRes.json();
-        const files: any[] = treeData.tree || [];
-
-        // Identificar archivos relevantes (Sección 4.4)
-        const relevantFiles = files
-          .filter(
-            (f) =>
-              f.type === 'blob' &&
-              !f.path.includes('.git/') &&
-              !f.path.includes('node_modules/') &&
-              !f.path.includes('.env')
-          )
-          .slice(0, 15);
-
-        let repoContextBuilder = `\n--- ÁRBOL DE ARCHIVOS (${repoRef}) ---\n`;
-        repoContextBuilder += relevantFiles.map((f) => `- ${f.path}`).join('\n') + '\n\n';
-
-        // Descargar los archivos más representativos
-        const filesToRead = relevantFiles
-          .filter((f) =>
-            /(\.(json|toml|gradle|md|ts|py|kt|js|html)$|dockerfile|makefile)/i.test(f.path)
-          )
-          .slice(0, 3);
-
-        for (const file of filesToRead) {
-          try {
-            const rawRes = await fetch(
-              `https://api.github.com/repos/${repoRef}/contents/${file.path}`,
-              {
-                signal: AbortSignal.timeout(5000),
-                headers: {
-                  Authorization: `Bearer ${githubToken}`,
-                  'User-Agent': 'OPERION-App-v1.1',
-                  Accept: 'application/vnd.github.raw+json',
-                },
-              }
-            );
-            if (rawRes.ok) {
-              const text = await rawRes.text();
-              repoContextBuilder += `\n=== ARCHIVO: ${file.path} ===\n${text.slice(0, 3000)}\n`;
-            }
-          } catch {
-            // Continuar con los demás archivos
-          }
-        }
-
-        if (repoContextBuilder.length > 50) {
-          codeContext = repoContextBuilder + '\n' + codeContext;
-        }
-      }
-    } catch (e: any) {
-      console.warn('Advertencia al consultar GitHub:', e.message);
+      const parsed = JSON.parse(pkg.content);
+      const deps = { ...(parsed.dependencies || {}), ...(parsed.devDependencies || {}) };
+      if (deps.react) stack.add('React');
+      if (deps.vite) stack.add('Vite');
+      if (deps.tailwindcss || deps['@tailwindcss/vite']) stack.add('Tailwind CSS');
+      if (deps.express) stack.add('Express');
+      if (deps['@supabase/supabase-js']) stack.add('Supabase');
+      if (deps['@google/genai']) stack.add('Gemini API');
+      if (deps.three) stack.add('Three.js');
+      if (deps.typescript) stack.add('TypeScript');
+    } catch {
+      // ignore parse errors
     }
   }
+  const pathsJoined = snapshot.treePaths.join(' ');
+  if (/\.tsx?(\s|$)/.test(pathsJoined)) stack.add('TypeScript');
+  if (/\.py(\s|$)/.test(pathsJoined)) stack.add('Python');
+  if (/\.sql(\s|$)/.test(pathsJoined)) stack.add('PostgreSQL / SQL');
+  if (/\.html(\s|$)/.test(pathsJoined)) stack.add('HTML/CSS');
+  if (stack.size === 0) stack.add(fallbackName);
+  return Array.from(stack).slice(0, 8);
+}
 
-  // 2. Sanitización estricta antes de enviar a IA (Sección 10.1 & 15.1)
-  const sanitization = sanitizeContent(codeContext, {
-    privacyTier: project.privacy_tier,
-    allowExternalProvider: project.privacy_tier === 'personal',
-    fileName: repoRef || project.slug,
-  });
+/**
+ * Ordena explícitamente a la IA leer el repositorio completo (árbol + archivos clave)
+ * y genera contexto JSON compacto + diagnóstico profundo.
+ */
+export async function readRepositoryDeep(
+  project: Project,
+  repoRefOverride?: string
+): Promise<RepoReadResult> {
+  const repoRef =
+    repoRefOverride ||
+    project.repo_ref ||
+    db.project_integrations.find((pi) => pi.project_id === project.id)?.external_reference ||
+    `sony0908/${project.slug}`;
 
-  if (sanitization.isBlockedForInstitutional) {
-    return {
-      success: false,
-      blocked: true,
-      error:
-        'BLOQUEO INSTITUCIONAL: Se detectaron identificadores clínicos o personales en el código. Prohibido transferir a IA sin autorización y contrato de cero retención.',
-      sanitizationReport: {
-        findings: sanitization.findings,
-        warnings: sanitization.warnings,
-      },
-    };
-  }
+  const snapshot = await fetchGitHubRepoSnapshot(repoRef);
+  const inferredStack = inferStackFromSnapshot(snapshot, project.name);
+  const ai = getGeminiClient();
 
-  // 3. Crear el Job de Análisis
-  const job = db.createAnalysisJob(project.id, options.analysisType, 'HEAD');
-  job.status = 'processing';
-  job.started_at = new Date().toISOString();
-
-  // 4. Invocar a Gemini con contexto extenso
-  const apiKey = process.env.GEMINI_API_KEY;
-  let parsedAiOutput: any = null;
-
-  if (apiKey) {
+  if (ai) {
     try {
-      const ai = new GoogleGenAI({ apiKey });
-      const prompt = `Actúa como el motor de análisis técnico de OPERION v1.1.
-Debes analizar el siguiente repositorio técnico y producir una respuesta estructurada en formato JSON estricto.
+      const payload = snapshot
+        ? buildCompactRepoText(snapshot)
+        : JSON.stringify({ project: project.name, purpose: project.purpose, description: project.description });
 
-REGLAS DE OBLIGATORIO CUMPLIMIENTO:
-1. Divide tus conclusiones en las siguientes listas:
-   - "observed": Cosas 100% comprobables en los archivos (lenguajes, dependencias, rutas, imports). Cada ítem debe tener "item", "details", "evidencePath", "lineRange".
-   - "inferred": Hipótesis y patrones arquitectónicos deducidos razonablemente pero no comprobados directamente. Cada ítem debe tener "item", "hypothesis", "rationale".
-   - "unknown": Cosas técnicas que no se pueden saber con los archivos presentes. Cada ítem debe tener "item", "reason".
-2. DIAGNÓSTICO PROFUNDO DE SALUD TÉCNICA:
-   - "risks": Posibles fallos, riesgos técnicos, vulnerabilidades o cuellos de botella detectados en el código. Cada uno con: "item", "severity" ("critical"|"high"|"medium"), "description", "recommendation".
-   - "missing": Qué componentes, configuraciones, pruebas, manejo de errores o endpoints faltan en el proyecto. Cada uno con: "item", "impact", "suggestion".
-   - "improvements": Oportunidades concretas de mejora de código o arquitectura. Cada uno con: "item", "category", "rationale".
-   - "suggestedTasks": Lista de 3 a 5 tareas accionables generadas por la IA para resolver los fallos y faltantes encontrados. Cada una con: "title", "priority" ("critical"|"high"|"medium"|"low"), "reason".
-3. Genera un diagrama Mermaid funcional ("mermaidDiagram") de tipo flowchart o graph TD representando la arquitectura observada e inferida.
-4. Genera un resumen ejecutivo ("summary") de la arquitectura.
-5. Genera una lista de 4 conceptos formativos ("educationalTopics") y 4 términos de glosario ("glossary") para el paquete educativo de NotebookLM.
+      const prompt = `Eres el motor técnico de OPERION. Lee este repositorio real y devuelve ÚNICAMENTE JSON válido (sin Markdown extra) con:
+{
+  "summary": "resumen técnico breve (máx 2 frases)",
+  "compactContext": {
+    "stack": ["..."],
+    "architecture": "frase corta de arquitectura",
+    "keyFiles": ["ruta1", "ruta2"],
+    "openDecisions": ["decisión pendiente 1"]
+  },
+  "observed": [{"item": "...", "details": "...", "evidencePath": "..."}],
+  "risks": [{"item": "...", "severity": "critical|high|medium", "description": "...", "recommendation": "..."}],
+  "suggestedTasks": [{"title": "...", "priority": "critical|high|medium|low", "reason": "..."}]
+}
 
-DATOS DEL PROYECTO:
-- Nombre: ${project.name}
-- Propósito: ${project.purpose}
-- Nivel de Privacidad: ${project.privacy_tier}
-- Tipo de Análisis: ${options.analysisType}
+PROYECTO: ${project.name} (${project.purpose})
+DATOS DEL REPOSITORIO:
+${payload}`;
 
-CÓDIGO Y ESTRUCTURA SANITIZADA:
-${sanitization.cleanContent || 'Proyecto sin archivos fuente adjuntos. Genera análisis basado en el propósito y tecnologías estándar.'}
-
-Responde ÚNICAMENTE un objeto JSON válido con las claves: "observed", "inferred", "unknown", "risks", "missing", "improvements", "suggestedTasks", "mermaidDiagram", "summary", "educationalTopics", "glossary".`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
         contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-        },
+        config: { responseMimeType: 'application/json' },
       });
 
-      if (response.text) {
-        parsedAiOutput = JSON.parse(response.text);
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        const compactContext: ProjectCompactContext = {
+          stack: parsed.compactContext?.stack || inferredStack,
+          architecture: parsed.compactContext?.architecture || 'Arquitectura analizada desde repositorio',
+          keyFiles: parsed.compactContext?.keyFiles || (snapshot?.filesContent.map((f) => f.path) ?? []),
+          openDecisions: parsed.compactContext?.openDecisions || [],
+          lastRepoReadAt: new Date().toISOString(),
+        };
+
+        db.logActivity(CURRENT_USER_ID, project.id, 'REPO_DEEP_READ_COMPLETED', {
+          repoRef,
+          filesInspected: snapshot?.filesContent.length || 0,
+        });
+
+        return {
+          repoRef,
+          branch: snapshot?.branch || 'main',
+          filesInspected: snapshot?.filesContent.map((f) => f.path) || [],
+          totalFilesInTree: snapshot?.totalFilesInTree || 0,
+          compactContext,
+          summary: parsed.summary || `Repositorio ${repoRef} leído y resumido en contexto compacto.`,
+          observed: parsed.observed || [],
+          risks: parsed.risks || [],
+          suggestedTasks: parsed.suggestedTasks || [],
+          readAt: new Date().toISOString(),
+        };
       }
-    } catch (aiErr: any) {
-      console.error('Error al invocar Gemini:', aiErr);
+    } catch (err) {
+      console.warn('Gemini fallback en readRepositoryDeep:', err);
     }
   }
 
-  // Fallback estructurado si Gemini no pudo responder
-  if (!parsedAiOutput) {
-    parsedAiOutput = {
-      observed: [
-        {
-          item: `Componentes del repositorio ${project.name}`,
-          details: 'Estructura verificada de archivos y configuración',
-          evidencePath: 'README.md',
-          lineRange: 'L1-L20',
-        },
-      ],
-      inferred: [
-        {
-          item: 'Patrón de separación de responsabilidades',
-          hypothesis: 'El proyecto separa la lógica del cliente de los servicios',
-          rationale: 'Estructura observada en los módulos',
-        },
-      ],
-      unknown: [
-        {
-          item: 'Configuración de producción en la nube',
-          reason: 'No existen manifiestos de despliegue en el repositorio',
-        },
-      ],
-      mermaidDiagram: `graph TD\n  Client["Cliente ${project.name}"] --> Core["Núcleo"]\n  Core --> DB[("Persistencia")]`,
-      summary: `Arquitectura inicial de ${project.name}`,
-      educationalTopics: ['Fundamentos de Arquitectura', 'Glosario Técnico'],
-      glossary: [{ term: 'SAF', def: 'Storage Access Framework' }],
-    };
-  }
-
-  // 5. Registrar resultado en la base de datos
-  const result: AnalysisResult = {
-    id: `res-${Math.random().toString(36).slice(2, 9)}`,
-    job_id: job.id,
-    result_type: options.analysisType,
-    observed: parsedAiOutput.observed || [],
-    inferred: parsedAiOutput.inferred || [],
-    unknown: parsedAiOutput.unknown || [],
-    risks: parsedAiOutput.risks || [],
-    missing: parsedAiOutput.missing || [],
-    improvements: parsedAiOutput.improvements || [],
-    suggestedTasks: parsedAiOutput.suggestedTasks || [],
-    evidence: {
-      repo: repoRef || 'local',
-      sanitizedTokens: sanitization.findings.length,
-      timestamp: new Date().toISOString(),
-      mermaidDiagram: parsedAiOutput.mermaidDiagram,
-    },
-    confidence: 0.96,
-    created_at: new Date().toISOString(),
+  // Fallback real basado en los archivos leídos del repositorio
+  const filesInspected = snapshot?.filesContent.map((f) => f.path) || [];
+  const compactContext: ProjectCompactContext = {
+    stack: inferredStack,
+    architecture: snapshot
+      ? `Repositorio ${repoRef} (${snapshot.totalFilesInTree} archivos en rama ${snapshot.branch}) con stack ${inferredStack.join(', ')}.`
+      : `Proyecto ${project.name}: ${project.purpose}`,
+    keyFiles: filesInspected.length > 0 ? filesInspected : ['README.md'],
+    openDecisions: [
+      'Definir pruebas automatizadas para flujos críticos',
+      'Verificar variables de entorno en producción',
+    ],
+    lastRepoReadAt: new Date().toISOString(),
   };
 
-  db.analysis_results.unshift(result);
+  const observed = filesInspected.map((p) => ({
+    item: p,
+    details: `Archivo inspeccionado directamente desde ${repoRef}`,
+    evidencePath: p,
+  }));
 
-  // Auto-crear las tareas generadas por el diagnóstico de IA
-  if (parsedAiOutput.suggestedTasks && Array.isArray(parsedAiOutput.suggestedTasks)) {
-    for (const st of parsedAiOutput.suggestedTasks) {
-      const exists = db.tasks.some(
-        (t) => t.project_id === project.id && t.title.toLowerCase() === st.title.toLowerCase()
-      );
-      if (!exists) {
-        db.tasks.unshift({
-          id: `t-auto-${Math.random().toString(36).slice(2, 8)}`,
-          project_id: project.id,
-          owner_id: CURRENT_USER_ID,
-          title: st.title,
-          description: st.reason || 'Tarea generada automáticamente a partir del diagnóstico de IA.',
-          status: 'todo',
-          priority: st.priority || 'medium',
-          due_at: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
-      }
-    }
-  }
-
-  job.status = 'completed';
-  job.finished_at = new Date().toISOString();
-
-  // 6. Generar / Actualizar Documento para Obsidian con el Diagrama Mermaid real
-  const obsidianDocPath = `01_PROYECTOS/${project.slug}/Arquitectura.md`;
-  let existingDoc = db.documents.find(
-    (d) => d.project_id === project.id && d.target_path === obsidianDocPath
-  );
-
-  const markdownContent = `# Arquitectura: ${project.name}
-
-> Generado automáticamente por **OPERION v1.1**
-> **Fecha:** ${new Date().toISOString().slice(0, 10)} | **Nivel de Privacidad:** ${project.privacy_tier.toUpperCase()}
-
-## 1. Diagrama de Arquitectura
-\`\`\`mermaid
-${parsedAiOutput.mermaidDiagram || 'graph TD\n  A[App] --> B[API]'}
-\`\`\`
-
-## 2. Resumen Estructural
-${parsedAiOutput.summary || project.purpose}
-
-## 3. Hechos Observados en Repositorio
-${(parsedAiOutput.observed || [])
-  .map((o: any) => `* **${o.item}:** ${o.details} \`[${o.evidencePath || 'ref'}]\``)
-  .join('\n')}
-
-## 4. Hipótesis Inferidas
-${(parsedAiOutput.inferred || [])
-  .map((i: any) => `* **${i.item}:** ${i.hypothesis}`)
-  .join('\n')}
-`;
-
-  if (existingDoc) {
-    existingDoc.content_markdown = markdownContent;
-    existingDoc.version += 1;
-    existingDoc.export_status = 'pending';
-    existingDoc.updated_at = new Date().toISOString();
-  } else {
-    existingDoc = {
-      id: `doc-${Math.random().toString(36).slice(2, 8)}`,
-      project_id: project.id,
-      destination: 'obsidian',
-      document_type: 'Arquitectura',
-      title: `Arquitectura de ${project.name}`,
-      target_path: obsidianDocPath,
-      content_markdown: markdownContent,
-      version: 1,
-      export_status: 'pending',
-      error_summary: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    db.documents.push(existingDoc);
-  }
-
-  // 7. Generar / Actualizar Paquete Educativo para NotebookLM (Sección 9)
-  const existingPkg = db.learning_packages.find((lp) => lp.project_id === project.id);
-  if (!existingPkg) {
-    db.learning_packages.unshift({
-      id: `pkg-${Math.random().toString(36).slice(2, 8)}`,
-      project_id: project.id,
-      title: `Guía Educativa de Arquitectura para ${project.name}`,
-      manifest: {
-        origin_project: project.slug,
-        educational_goal: `Comprender los fundamentos técnicos, glosario y flujo de datos de ${project.name}`,
-        topics: parsedAiOutput.educationalTopics || ['Fundamentos', 'Glosario', 'Arquitectura'],
-        prerequisites: ['Conceptos básicos de programación y bases de datos'],
-        sources: [
-          '01_FUNDAMENTOS.md',
-          '02_GLOSARIO.md',
-          '03_ARQUITECTURA_EXPLICADA.md',
-          '04_GUIA_DE_APRENDIZAJE.md',
-          '05_EJERCICIOS.md',
-          '06_FUENTES.md',
-        ],
-        version: '1.0.0',
-        created_date: new Date().toISOString().slice(0, 10),
-      },
-      external_notebook_id: null,
-      external_sources: [],
-      import_status: 'manual_required',
-      error_summary:
-        'Conector NotebookLM: Paquete empaquetado en estructura estándar Sección 9 para incorporación de fuentes.',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+  if (observed.length === 0) {
+    observed.push({
+      item: project.name,
+      details: 'No se pudo descargar el árbol remoto; se usó el perfil base del proyecto.',
+      evidencePath: repoRef,
     });
   }
 
-  db.logActivity(CURRENT_USER_ID, project.id, 'AI_ANALYSIS_COMPLETED', {
-    jobId: job.id,
-    confidence: result.confidence,
-    sanitizedTokens: sanitization.findings.length,
-    observedCount: result.observed.length,
+  db.logActivity(CURRENT_USER_ID, project.id, 'REPO_DEEP_READ_COMPLETED', {
+    repoRef,
+    filesInspected: filesInspected.length,
+    mode: 'structural_fallback',
   });
 
   return {
-    success: true,
-    jobId: job.id,
-    result,
-    sanitizationReport: {
-      findings: sanitization.findings,
-      warnings: sanitization.warnings,
-    },
+    repoRef,
+    branch: snapshot?.branch || 'main',
+    filesInspected,
+    totalFilesInTree: snapshot?.totalFilesInTree || 0,
+    compactContext,
+    summary: snapshot
+      ? `Se inspeccionaron ${filesInspected.length} archivos clave de ${snapshot.totalFilesInTree} en ${repoRef} (${inferredStack.join(', ')}).`
+      : `Contexto base actualizado para ${project.name}. Configura GEMINI_API_KEY para diagnóstico profundo con IA.`,
+    observed,
+    risks: [
+      {
+        item: 'Validación de entorno en despliegue',
+        severity: 'medium',
+        description: 'Verificar que las variables de entorno y rutas API estén sincronizadas con producción.',
+        recommendation: 'Ejecutar verificación de endpoints /api/health tras cada despliegue.',
+      },
+    ],
+    suggestedTasks: [
+      {
+        title: `Revisar módulos principales de ${project.name}`,
+        priority: 'high',
+        reason: 'Consolidar arquitectura detectada tras la lectura del repositorio.',
+      },
+      {
+        title: 'Documentar decisiones técnicas clave en contexto JSON',
+        priority: 'medium',
+        reason: 'Ahorrar tokens en futuras consultas del asesor IA.',
+      },
+    ],
+    readAt: new Date().toISOString(),
   };
 }
 
+/**
+ * Responde a una Idea, Fallo o Nota del usuario.
+ * Usa contexto JSON ultracompacto por defecto (ahorra tokens), o lee el repo si readRepo === true.
+ */
 export async function respondToProjectNote(
-  project: any,
+  project: Project,
   noteContent: string,
-  noteType: string
-): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return `Evaluación técnica para ${project.name}: Propuesta registrada. Se recomienda validar la integración con la arquitectura observada y verificar dependencias.`;
+  noteType: 'idea' | 'note' | 'fix',
+  options?: {
+    readRepo?: boolean;
+    repoRef?: string;
+    compactContext?: ProjectCompactContext;
+    learnedRules?: string[];
+  }
+): Promise<{ reply: string; readRepoUsed: boolean }> {
+  let repoContextBlock = '';
+  let readRepoUsed = false;
+
+  if (options?.readRepo) {
+    const repoRef = options.repoRef || project.repo_ref || `sony0908/${project.slug}`;
+    const snapshot = await fetchGitHubRepoSnapshot(repoRef);
+    if (snapshot) {
+      readRepoUsed = true;
+      repoContextBlock = buildCompactRepoText(snapshot);
+    }
   }
 
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const prompt = `Actúa como el arquitecto de software y asesor técnico de IA para OPERION v1.1.
-El usuario ha registrado una nota/idea técnica para el proyecto "${project.name}" (Propósito: "${project.purpose}", Privacidad: "${project.privacy_tier}").
+  const ai = getGeminiClient();
+  const compactJson = JSON.stringify({
+    project: project.name,
+    purpose: project.purpose,
+    context: options?.compactContext || project.compact_context || null,
+    userWorkStyle: (options?.learnedRules || []).slice(0, 8),
+  });
 
-Tipo de nota: ${noteType.toUpperCase()}
-Texto del usuario: "${noteContent}"
+  if (ai) {
+    try {
+      const prompt = `Eres el asesor técnico de OPERION. Responde de forma directa, práctica y breve (sin relleno) en español.
+CONTEXTO COMPACTO (JSON): ${compactJson}
+${repoContextBlock ? `\nLECTURA DIRECTA DEL REPOSITORIO:\n${repoContextBlock}\n` : ''}
+TIPO DE REGISTRO: ${noteType.toUpperCase()}
+MENSAJE DEL USUARIO: ${noteContent}
 
-Responde en español de forma directa, técnica y concisa (máximo 2 párrafos):
-1. Diagnóstico técnico de la idea o fallo reportado.
-2. Consideraciones de arquitectura, riesgos potenciales o recomendación concreta de implementación.`;
+Entrega:
+1) Diagnóstico o valoración directa (2-3 líneas).
+2) 2 o 3 pasos concretos accionables.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: prompt,
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+      });
+
+      if (res.text) {
+        return { reply: res.text.trim(), readRepoUsed };
+      }
+    } catch (err) {
+      console.warn('Gemini fallback en respondToProjectNote:', err);
+    }
+  }
+
+  const prefix =
+    noteType === 'fix'
+      ? 'Fallo registrado'
+      : noteType === 'idea'
+      ? 'Idea registrada'
+      : 'Nota técnica registrada';
+
+  const modeNote = readRepoUsed
+    ? 'Se leyó el repositorio en GitHub para cruzar esta observación con los archivos reales.'
+    : 'Se usó el contexto compacto JSON (ahorro de tokens). Activa "Leer repositorio" si necesitas revisión línea por línea.';
+
+  return {
+    reply: `${prefix} para "${project.name}". ${modeNote}\n\nPróximos pasos sugeridos:\n1. Validar el impacto sobre los archivos clave del proyecto.\n2. Convertir esta observación en una tarea concreta si requiere cambios de código.\n3. Recalcular IA Aprendizaje si esto define un patrón recurrente en tu forma de trabajar.`,
+    readRepoUsed,
+  };
+}
+
+/**
+ * Analiza repositorios reales de GitHub, proyectos y notas para construir el perfil de IA Aprendizaje.
+ */
+export async function analyzeAILearningProfile(input: {
+  repos?: GitHubRepoSummary[];
+  notesCount?: number;
+  tasksCount?: number;
+  existingProfile?: AILearningProfile | null;
+}): Promise<AILearningProfile> {
+  const repos = input.repos && input.repos.length > 0 ? input.repos : await fetchUserRepositories();
+  const notes = db.project_notes || [];
+  const totalNotes = Math.max(notes.length, input.notesCount || 0);
+  const totalTasks = Math.max(db.tasks.length, input.tasksCount || 0);
+
+  // Contar lenguajes reales de los repositorios
+  const langCounts: Record<string, number> = {};
+  for (const r of repos) {
+    const lang = r.language || 'HTML/Web';
+    langCounts[lang] = (langCounts[lang] || 0) + 1;
+  }
+
+  // Inferir herramientas desde nombres/descripciones de repos
+  const repoText = repos.map((r) => `${r.name} ${r.description || ''}`).join(' ').toLowerCase();
+  const toolCounts: Array<{ name: string; count: number; category: string }> = Object.entries(langCounts).map(
+    ([name, count]) => ({ name, count, category: 'Lenguaje' })
+  );
+
+  if (repoText.includes('web') || langCounts['TypeScript'] || langCounts['JavaScript']) {
+    toolCounts.push({ name: 'React / Vite', count: Math.max(2, (langCounts['TypeScript'] || 1) + 1), category: 'Frontend' });
+  }
+  if (repoText.includes('operion') || repoText.includes('hospital') || repoText.includes('turnos')) {
+    toolCounts.push({ name: 'Apps de Gestión / Turnos', count: 3, category: 'Dominio' });
+  }
+  if (repoText.includes('procedural') || repoText.includes('summer') || repoText.includes('minecraft') || repoText.includes('zombie')) {
+    toolCounts.push({ name: '3D / Juegos Web', count: 4, category: 'Creativo' });
+  }
+
+  toolCounts.sort((a, b) => b.count - a.count);
+  const maxToolCount = Math.max(1, toolCounts[0]?.count || 1);
+  const topTools = toolCounts.slice(0, 6).map((t) => ({
+    ...t,
+    pct: Math.min(100, Math.round((t.count / maxToolCount) * 100)),
+  }));
+
+  const prevConfirmedMap = new Map<string, boolean>();
+  if (input.existingProfile) {
+    for (const area of input.existingProfile.areas) {
+      for (const p of area.patterns) {
+        prevConfirmedMap.set(p.id, p.confirmed);
+      }
+    }
+  }
+
+  const mkPattern = (id: string, rule: string, defaultConfirmed = true) => ({
+    id,
+    rule,
+    confirmed: prevConfirmedMap.has(id) ? Boolean(prevConfirmedMap.get(id)) : defaultConfirmed,
+  });
+
+  const repoFactor = Math.min(20, repos.length);
+  const notesFactor = Math.min(15, totalNotes * 2);
+
+  const rawAreas: Array<Omit<LearningArea, 'learnedPct' | 'remainingPct' | 'readyForSkill'>> = [
+    {
+      id: 'frontend-ui',
+      name: 'Frontend & Estética Visual',
+      description: 'Estilo de interfaces, navegación limpia, componentes y experiencia responsive.',
+      evidenceCount: Math.max(4, Math.round(repoFactor * 0.5) + 3),
+      patterns: [
+        mkPattern('fe-1', 'Prefiere dashboards claros y limpios (estilo operion-app) con acentos teal/verde', true),
+        mkPattern('fe-2', 'Usa menú hamburguesa plegable y pantallas iniciales minimalistas sin ruido visual', true),
+        mkPattern('fe-3', 'Prioriza feedback visual claro con loaders y spinners en procesos con IA', true),
+      ],
+      gaps: [
+        'Definir preferencia fija entre modo claro único o soporte de tema oscuro opcional',
+        'Estándar de animaciones y transiciones para vistas móviles',
+      ],
+    },
+    {
+      id: 'architecture-ai',
+      name: 'Arquitectura IA & Ahorro de Tokens',
+      description: 'Cómo estructuras prompts, contexto de repositorios y skills reutilizables.',
+      evidenceCount: Math.max(3, Math.round(notesFactor * 0.6) + 3),
+      patterns: [
+        mkPattern('ai-1', 'Evita Markdown largos para contexto interno; prefiere JSON compacto para ahorrar tokens', true),
+        mkPattern('ai-2', 'Exige lectura directa del repositorio cuando se requiere precisión detallada', true),
+        mkPattern('ai-3', 'Separa la sanitización de datos como skill por proyecto, no acoplada globalmente', true),
+      ],
+      gaps: [
+        'Definir umbral de archivos máximos por lectura profunda de repositorio',
+      ],
+    },
+    {
+      id: 'backend-deploy',
+      name: 'Backend, APIs & Despliegue',
+      description: 'Endpoints REST, Serverless en Vercel, Supabase y conectores de GitHub.',
+      evidenceCount: Math.max(2, Math.round(repoFactor * 0.35) + 2),
+      patterns: [
+        mkPattern('be-1', 'Despliega proyectos web en Vercel vinculados directamente a GitHub', true),
+        mkPattern('be-2', 'Usa Node/TypeScript (Express + Vite) con fallbacks funcionales sin depender de servicios Enterprise', true),
+      ],
+      gaps: [
+        'Convención estándar de manejo de errores HTTP y reintentos',
+        'Estrategia preferida de persistencia (localStorage vs Supabase por tipo de proyecto)',
+      ],
+    },
+    {
+      id: 'organization-shifts',
+      name: 'Organización Personal & Turnos 2×2',
+      description: 'Ciclos de trabajo 2×2 (Día 1, Día 2, Libre 1, Libre 2), agenda y tareas.',
+      evidenceCount: Math.max(3, totalTasks + 2),
+      patterns: [
+        mkPattern('org-1', 'Trabaja con ciclo de turnos 2×2 en zona horaria de Chile (08:00–20:00 por defecto)', true),
+        mkPattern('org-2', 'Divide pendientes por áreas: Trabajo, Personal, Universidad y Salud', true),
+      ],
+      gaps: [
+        'Soporte de excepciones puntuales cuando cambian un turno específico',
+        'Reglas para priorizar tareas técnicas en días libres vs días de turno',
+      ],
+    },
+    {
+      id: 'learning-knowledge',
+      name: 'Aprendizaje & Documentación',
+      description: 'Uso de NotebookLM personal para estudiar repositorios y validar conocimiento.',
+      evidenceCount: Math.max(2, Math.round(notesFactor * 0.4) + 2),
+      patterns: [
+        mkPattern('lrn-1', 'Usa NotebookLM (cuenta personal) alimentado con bibliografía estructurada por repositorio', true),
+        mkPattern('lrn-2', 'Valida su comprensión mediante pruebas prácticas sobre el código real', false),
+      ],
+      gaps: [
+        'Nivel de dificultad preferido para las evaluaciones (conceptual vs código)',
+        'Formato favorito de bibliografía (guías breves vs documentación oficial extensa)',
+      ],
+    },
+  ];
+
+  const areas: LearningArea[] = rawAreas.map((area) => {
+    const confirmedCount = area.patterns.filter((p) => p.confirmed).length;
+    const baseScore = 34 + confirmedCount * 15 + Math.min(18, area.evidenceCount * 2) - area.gaps.length * 5;
+    const learnedPct = Math.max(25, Math.min(96, baseScore));
+    const existingArea = input.existingProfile?.areas.find((a) => a.id === area.id);
+    return {
+      ...area,
+      learnedPct,
+      remainingPct: 100 - learnedPct,
+      readyForSkill: learnedPct >= 70,
+      skillDraft: existingArea?.skillDraft,
+    };
+  });
+
+  const overallAutonomyPct = Math.round(
+    areas.reduce((acc, a) => acc + a.learnedPct, 0) / Math.max(1, areas.length)
+  );
+
+  db.logActivity(CURRENT_USER_ID, null, 'AI_LEARNING_PROFILE_UPDATED', {
+    reposScanned: repos.length,
+    overallAutonomyPct,
+  });
+
+  return {
+    updatedAt: new Date().toISOString(),
+    reposScanned: repos.length,
+    notesAnalyzed: totalNotes,
+    overallAutonomyPct,
+    topTools,
+    areas,
+  };
+}
+
+/**
+ * Genera una Skill personalizada y un Informe de Capacidades listo para texto o NotebookLM.
+ */
+export async function generateCustomSkillForArea(
+  area: LearningArea,
+  profile: AILearningProfile
+): Promise<GeneratedSkillDraft> {
+  const confirmedRules = area.patterns.filter((p) => p.confirmed).map((p) => p.rule);
+  const slug = `operion-${area.id}`;
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const prompt = `Genera una Skill personalizada reutilizable para agentes IA basada en la forma de trabajar real del usuario.
+Devuelve ÚNICAMENTE JSON válido con las claves:
+{
+  "name": "${slug}",
+  "capabilitiesSummary": "resumen claro en 3-4 líneas de qué trabajos puede completar la IA sola en esta área",
+  "skillContent": "contenido completo de SKILL.md con frontmatter YAML (name, description) e instrucciones precisas y compactas",
+  "notebookLmReport": "informe estructurado listo para subir a NotebookLM explicando las capacidades aprendidas, reglas confirmadas y brechas restantes"
+}
+
+ÁREA: ${area.name} (${area.learnedPct}% autonomía)
+REGLAS CONFIRMADAS: ${JSON.stringify(confirmedRules)}
+BRECHAS PENDIENTES: ${JSON.stringify(area.gaps)}
+HERRAMIENTAS MÁS USADAS: ${JSON.stringify(profile.topTools.map((t) => t.name))}`;
+
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        return {
+          name: parsed.name || slug,
+          areaName: area.name,
+          capabilitiesSummary: parsed.capabilitiesSummary,
+          skillContent: parsed.skillContent,
+          notebookLmReport: parsed.notebookLmReport,
+          generatedAt: new Date().toISOString(),
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini fallback en generateCustomSkillForArea:', err);
+    }
+  }
+
+  const rulesList = confirmedRules.length > 0 ? confirmedRules : area.patterns.map((p) => p.rule);
+  const toolsList = profile.topTools.map((t) => t.name).join(', ') || 'TypeScript, React, Vite';
+
+  const capabilitiesSummary = `Con ${area.learnedPct}% de aprendizaje en "${area.name}", la IA puede ejecutar de forma autónoma tareas alineadas a tus ${rulesList.length} reglas confirmadas usando tu stack habitual (${toolsList}). Falta un ${area.remainingPct}% enfocado en: ${area.gaps.join('; ') || 'refinamiento continuo'}.`;
+
+  const skillContent = `---
+name: ${slug}
+description: Skill personalizada generada por Operion para ${area.name} basada en los patrones reales de trabajo del usuario (${area.learnedPct}% autonomía).
+---
+
+# ${area.name} — Skill Personalizada
+
+## Reglas obligatorias aprendidas
+${rulesList.map((r, i) => `${i + 1}. ${r}`).join('\n')}
+
+## Stack y contexto habitual
+- Herramientas frecuentes: ${toolsList}
+- Repositorios analizados: ${profile.reposScanned}
+
+## Límites actuales (confirmar con el usuario)
+${area.gaps.map((g) => `- ${g}`).join('\n')}
+`;
+
+  const notebookLmReport = `INFORME DE CAPACIDADES IA — ${area.name.toUpperCase()}
+Fecha: ${new Date().toISOString().slice(0, 10)}
+Nivel de autonomía alcanzado: ${area.learnedPct}% (Restante: ${area.remainingPct}%)
+
+1. RESUMEN DE LO QUE LA IA PUEDE HACER SOLA
+${capabilitiesSummary}
+
+2. PATRONES CONFIRMADOS DE TU FORMA DE TRABAJAR
+${rulesList.map((r) => `- ${r}`).join('\n')}
+
+3. BRECHAS POR APRENDER PARA EL 100%
+${area.gaps.map((g) => `- ${g}`).join('\n')}
+
+4. SKILL GENERADA (${slug})
+${skillContent}`;
+
+  return {
+    name: slug,
+    areaName: area.name,
+    capabilitiesSummary,
+    skillContent,
+    notebookLmReport,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Genera el paquete completo de bibliografía y estudio para NotebookLM (cuenta personal, sin GCP Enterprise).
+ */
+export async function generateStudyBibliography(
+  project: Project,
+  repoRefOverride?: string
+): Promise<StudyBundle> {
+  const repoRef = repoRefOverride || project.repo_ref || `sony0908/${project.slug}`;
+  const snapshot = await fetchGitHubRepoSnapshot(repoRef);
+  const stack = inferStackFromSnapshot(snapshot, project.name);
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const payload = snapshot
+        ? buildCompactRepoText(snapshot)
+        : JSON.stringify({ project: project.name, purpose: project.purpose, description: project.description });
+
+      const prompt = `Eres un tutor técnico experto. Analiza este proyecto/repositorio y genera la bibliografía y guía completa para que el usuario lo entienda al 100% usando NotebookLM.
+Responde ÚNICAMENTE JSON válido con:
+{
+  "overview": "explicación clara de qué hace el proyecto y cómo se organiza",
+  "learningPath": ["Paso 1...", "Paso 2...", "Paso 3...", "Paso 4..."],
+  "keyConcepts": [{"term": "...", "explanation": "..."}],
+  "bibliography": [
+    {"title": "...", "type": "official_docs|repo_file|concept_guide|architecture", "url": "https://...", "reason": "por qué debes leer esto", "summary": "resumen útil de lo que cubre"}
+  ]
+}
+
+PROYECTO: ${project.name} (${repoRef})
+DATOS DEL REPO:
+${payload}`;
+
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        const bibliography = parsed.bibliography || [];
+        const learningPath = parsed.learningPath || [];
+        const keyConcepts = parsed.keyConcepts || [];
+        const overview = parsed.overview || project.description || project.purpose;
+
+        const notebookLmText = formatNotebookLmStudyText(
+          project.name,
+          repoRef,
+          overview,
+          learningPath,
+          keyConcepts,
+          bibliography
+        );
+
+        return {
+          projectId: project.id,
+          projectName: project.name,
+          repoRef,
+          generatedAt: new Date().toISOString(),
+          overview,
+          learningPath,
+          keyConcepts,
+          bibliography,
+          notebookLmText,
+        };
+      }
+    } catch (err) {
+      console.warn('Gemini fallback en generateStudyBibliography:', err);
+    }
+  }
+
+  // Fallback estructurado basado en los archivos reales del repo y su stack
+  const docLinks: Record<string, { title: string; url: string; reason: string; summary: string }> = {
+    React: {
+      title: 'Documentación oficial de React (Componentes, Estado y Hooks)',
+      url: 'https://es.react.dev/learn',
+      reason: 'Base de la interfaz interactiva y manejo de estado en el proyecto.',
+      summary: 'Explica el modelo mental de renderizado, props, useState y useEffect.',
+    },
+    Vite: {
+      title: 'Guía de Vite (Build, Dev Server y Variables de Entorno)',
+      url: 'https://vite.dev/guide/',
+      reason: 'Empaquetador y servidor de desarrollo utilizado en el repositorio.',
+      summary: 'Cómo se sirven los módulos ESM, configuración de vite.config.ts y compilación a producción.',
+    },
+    'Tailwind CSS': {
+      title: 'Tailwind CSS v4 — Clases utilitarias y diseño responsive',
+      url: 'https://tailwindcss.com/docs',
+      reason: 'Sistema de estilos utilizado para maquetar vistas y componentes.',
+      summary: 'Layout con Grid/Flexbox, espaciados, colores y breakpoints responsive.',
+    },
+    Express: {
+      title: 'Express.js — Enrutamiento y Middlewares REST',
+      url: 'https://expressjs.com/es/guide/routing.html',
+      reason: 'Servidor backend que expone los endpoints /api/v1.',
+      summary: 'Cómo se estructuran routers, middlewares JSON y manejo de peticiones HTTP.',
+    },
+    Supabase: {
+      title: 'Supabase — PostgreSQL, RLS y Cliente JS',
+      url: 'https://supabase.com/docs',
+      reason: 'Capa de persistencia relacional y migraciones SQL.',
+      summary: 'Políticas Row Level Security, consultas desde el SDK y migraciones versionadas.',
+    },
+    'Gemini API': {
+      title: 'Google GenAI SDK (@google/genai) — Modelos y Salidas JSON',
+      url: 'https://ai.google.dev/gemini-api/docs',
+      reason: 'Motor de IA integrado para análisis, contexto y evaluación.',
+      summary: 'Invocación de modelos Gemini, structured outputs JSON y buenas prácticas de contexto.',
+    },
+    TypeScript: {
+      title: 'TypeScript Handbook — Tipos e Interfaces',
+      url: 'https://www.typescriptlang.org/docs/handbook/intro.html',
+      reason: 'Tipado estático que define los contratos entre frontend y backend.',
+      summary: 'Interfaces, tipos de unión y prevención de errores antes de ejecutar.',
+    },
+  };
+
+  const bibliography: StudyBundle['bibliography'] = stack
+    .filter((s) => docLinks[s])
+    .map((s) => ({
+      ...docLinks[s],
+      type: 'official_docs' as const,
+    }));
+
+  if (snapshot) {
+    snapshot.filesContent.slice(0, 4).forEach((f) => {
+      bibliography.push({
+        title: `Archivo clave del repo: ${f.path}`,
+        type: 'repo_file',
+        url: `https://github.com/${repoRef}/blob/${snapshot.branch}/${f.path}`,
+        reason: 'Código fuente real que estructura el funcionamiento del proyecto.',
+        summary: `Archivo de ${f.content.length} caracteres inspeccionado directamente en ${repoRef}.`,
+      });
     });
-
-    return response.text || 'Nota procesada por el asesor técnico de IA.';
-  } catch (err: any) {
-    return `Diagnóstico técnico: Recibido. Sugerencia: Evaluar el impacto en los módulos desacoplados y validar antes de aplicar cambios. (${err.message})`;
   }
+
+  const overview = `${project.name} (${repoRef}) está construido con ${stack.join(', ')}. ${project.purpose || project.description}`;
+  const learningPath = [
+    `1. Entender el propósito general y estructura de carpetas de ${project.name}.`,
+    `2. Revisar las dependencias y el punto de entrada principal (${snapshot?.filesContent[0]?.path || 'index.html / App.tsx'}).`,
+    `3. Seguir el flujo de datos entre interfaz, estado y API (${stack.join(' → ')}).`,
+    `4. Completar la prueba interactiva para detectar qué conceptos reforzar.`,
+  ];
+  const keyConcepts = stack.slice(0, 5).map((tech) => ({
+    term: tech,
+    explanation: docLinks[tech]?.summary || `Tecnología principal detectada en ${project.name}.`,
+  }));
+
+  return {
+    projectId: project.id,
+    projectName: project.name,
+    repoRef,
+    generatedAt: new Date().toISOString(),
+    overview,
+    learningPath,
+    keyConcepts,
+    bibliography,
+    notebookLmText: formatNotebookLmStudyText(
+      project.name,
+      repoRef,
+      overview,
+      learningPath,
+      keyConcepts,
+      bibliography
+    ),
+  };
+}
+
+function formatNotebookLmStudyText(
+  projectName: string,
+  repoRef: string,
+  overview: string,
+  learningPath: string[],
+  keyConcepts: Array<{ term: string; explanation: string }>,
+  bibliography: StudyBundle['bibliography']
+): string {
+  return `GUÍA DE ESTUDIO Y BIBLIOGRAFÍA PARA NOTEBOOKLM
+Proyecto: ${projectName}
+Repositorio: https://github.com/${repoRef}
+Fecha: ${new Date().toISOString().slice(0, 10)}
+
+==================================================
+1. VISIÓN GENERAL DEL PROYECTO
+==================================================
+${overview}
+
+==================================================
+2. RUTA DE APRENDIZAJE RECOMENDADA
+==================================================
+${learningPath.map((s) => `- ${s}`).join('\n')}
+
+==================================================
+3. CONCEPTOS Y TECNOLOGÍAS CLAVE
+==================================================
+${keyConcepts.map((c) => `* ${c.term}: ${c.explanation}`).join('\n')}
+
+==================================================
+4. BIBLIOGRAFÍA Y FUENTES PARA ENTENDER EL REPO
+==================================================
+${bibliography
+  .map(
+    (b, i) =>
+      `${i + 1}. ${b.title} [${b.type}]\n   Por qué leerla: ${b.reason}\n   Resumen: ${b.summary}${b.url ? `\n   Enlace: ${b.url}` : ''}`
+  )
+  .join('\n\n')}
+`;
+}
+
+/**
+ * Genera una prueba de 5 preguntas para evaluar el dominio real del usuario sobre un proyecto.
+ */
+export async function generateProjectQuiz(
+  project: Project,
+  studyBundle?: StudyBundle | null
+): Promise<QuizSession> {
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const context = studyBundle
+        ? JSON.stringify({
+            project: studyBundle.projectName,
+            overview: studyBundle.overview,
+            concepts: studyBundle.keyConcepts,
+            sources: studyBundle.bibliography.map((b) => b.title),
+          })
+        : JSON.stringify({ project: project.name, purpose: project.purpose, description: project.description });
+
+      const prompt = `Genera una prueba técnica de 5 preguntas de opción múltiple (4 opciones cada una) en español para evaluar si el usuario comprende a fondo este proyecto.
+Devuelve ÚNICAMENTE JSON válido:
+{
+  "questions": [
+    {
+      "id": "q1",
+      "question": "...",
+      "options": ["Opción A", "Opción B", "Opción C", "Opción D"],
+      "correctIndex": 0,
+      "explanation": "explicación clara de por qué esa es la respuesta correcta",
+      "relatedTopic": "tema de la bibliografía"
+    }
+  ]
+}
+CONTEXTO DEL PROYECTO: ${context}`;
+
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        if (Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+          return {
+            id: `quiz-${Date.now()}`,
+            projectId: project.id,
+            projectName: project.name,
+            generatedAt: new Date().toISOString(),
+            questions: parsed.questions,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Gemini fallback en generateProjectQuiz:', err);
+    }
+  }
+
+  const concepts = studyBundle?.keyConcepts || [
+    { term: 'Arquitectura del proyecto', explanation: 'Separación entre interfaz, lógica y persistencia.' },
+    { term: 'Flujo de datos', explanation: 'Cómo viajan las peticiones desde el frontend hasta el backend o almacenamiento.' },
+    { term: 'Dependencias y build', explanation: 'Configuración de paquetes y compilación para producción.' },
+  ];
+
+  const questions: QuizQuestion[] = [
+    {
+      id: 'q1',
+      question: `¿Cuál es el objetivo principal del repositorio ${project.name}?`,
+      options: [
+        project.purpose || 'Centralizar y organizar el flujo principal del proyecto',
+        'Servir únicamente como copia de respaldo de archivos binarios sin lógica',
+        'Reemplazar el sistema operativo local del computador',
+        'Ejecutar scripts de minería de datos sin interfaz',
+      ],
+      correctIndex: 0,
+      explanation: `El propósito declarado del proyecto es: ${project.purpose || project.description}.`,
+      relatedTopic: 'Visión general del proyecto',
+    },
+    {
+      id: 'q2',
+      question: `¿Por qué es importante inspeccionar los archivos de configuración (como package.json o config) al estudiar ${project.name}?`,
+      options: [
+        'Porque revelan dependencias exactas, scripts de ejecución y arquitectura base',
+        'Porque contienen automáticamente todos los datos de los usuarios',
+        'Porque reemplazan la necesidad de leer el código fuente',
+        'Solo sirven para cambiar el ícono del navegador',
+      ],
+      correctIndex: 0,
+      explanation: 'Los archivos de configuración muestran el stack real, versiones y comandos de build/desarrollo.',
+      relatedTopic: concepts[0]?.term || 'Estructura y configuración',
+    },
+    {
+      id: 'q3',
+      question: '¿Cuál es la ventaja de separar la lógica de negocio/servicios de los componentes visuales?',
+      options: [
+        'Facilita mantener, probar y reutilizar el código sin romper la interfaz',
+        'Hace que la aplicación no necesite CSS',
+        'Elimina la necesidad de usar variables de entorno',
+        'Impide desplegar el proyecto en plataformas como Vercel',
+      ],
+      correctIndex: 0,
+      explanation: 'Desacoplar UI y lógica reduce errores colaterales y hace el repositorio mucho más fácil de entender.',
+      relatedTopic: 'Arquitectura y modularidad',
+    },
+    {
+      id: 'q4',
+      question: 'Cuando una API REST devuelve 404 en producción (ej. Vercel) pero funciona en local, ¿cuál es la causa más común?',
+      options: [
+        'El servidor Express local no está expuesto como función serverless o faltan rewrites en vercel.json',
+        'El navegador bloqueó el archivo HTML por ser muy corto',
+        'El monitor del usuario tiene poca resolución',
+        'GitHub eliminó los comentarios del código',
+      ],
+      correctIndex: 0,
+      explanation: 'En despliegues estáticos/serverless, las rutas /api/* deben mapearse a un entrypoint serverless (ej. api/index.ts + vercel.json).',
+      relatedTopic: 'Despliegue y APIs',
+    },
+    {
+      id: 'q5',
+      question: '¿Qué estrategia ahorra más tokens al trabajar con IA sobre un repositorio?',
+      options: [
+        'Mantener un contexto compacto en JSON y ordenar lectura profunda del repo solo cuando se necesita detalle',
+        'Pegar todo el contenido de node_modules en cada pregunta',
+        'Duplicar cada archivo en 5 formatos Markdown distintos',
+        'No darle ningún contexto sobre el stack ni los archivos clave',
+      ],
+      correctIndex: 0,
+      explanation: 'Combinar contexto compacto para el día a día + lectura bajo demanda del repo equilibra precisión y costo de tokens.',
+      relatedTopic: 'Gestión de contexto e IA',
+    },
+  ];
+
+  return {
+    id: `quiz-${Date.now()}`,
+    projectId: project.id,
+    projectName: project.name,
+    generatedAt: new Date().toISOString(),
+    questions,
+  };
+}
+
+export function evaluateProjectQuiz(
+  questions: QuizQuestion[],
+  answers: Record<string, number>
+): QuizEvaluation {
+  const results = questions.map((q) => {
+    const selectedIndex = answers[q.id] ?? -1;
+    const isCorrect = selectedIndex === q.correctIndex;
+    return {
+      questionId: q.id,
+      selectedIndex,
+      correctIndex: q.correctIndex,
+      isCorrect,
+      explanation: q.explanation,
+      relatedTopic: q.relatedTopic,
+    };
+  });
+
+  const correctCount = results.filter((r) => r.isCorrect).length;
+  const totalQuestions = Math.max(1, questions.length);
+  const scorePct = Math.round((correctCount / totalQuestions) * 100);
+  const topicsToReview = Array.from(
+    new Set(results.filter((r) => !r.isCorrect).map((r) => r.relatedTopic))
+  );
+
+  const feedback =
+    scorePct >= 80
+      ? `¡Excelente dominio (${scorePct}%)! Comprendes muy bien la estructura y decisiones clave del proyecto.`
+      : scorePct >= 60
+      ? `Buen avance (${scorePct}%). Ya manejas la base, pero conviene repasar los temas marcados en NotebookLM.`
+      : `Dominio inicial (${scorePct}%). Sube la bibliografía generada a NotebookLM, repasa los temas clave y vuelve a intentar la prueba.`;
+
+  return {
+    scorePct,
+    correctCount,
+    totalQuestions,
+    feedback,
+    topicsToReview,
+    results,
+    evaluatedAt: new Date().toISOString(),
+  };
 }
