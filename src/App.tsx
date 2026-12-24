@@ -16,7 +16,7 @@ import type {
   PersonalArea,
   Project,
   RepoReadResult,
-  ShiftOverrideType,
+  ShiftOverrideEntry,
   ShiftSettings,
 } from './types';
 import {
@@ -235,22 +235,46 @@ export default function App() {
     setCalendarState((prev) => ({ ...prev, shiftSettings: next }));
   };
 
-  const handleSetShiftOverride = (date: string, override: ShiftOverrideType | null) => {
+  const handleSetShiftOverride = (
+    date: string,
+    override: ShiftOverrideEntry | null,
+    linkPartner = true
+  ) => {
     setCalendarState((prev) => {
       const nextOverrides = { ...(prev.shiftOverrides || {}) };
+      const previous = nextOverrides[date];
+
+      // Si antes estaba enlazado a otra fecha de cambio y ahora se cambia/elimina, limpiamos el enlace anterior
+      if (previous?.type === 'swap' && previous.swapWithDate && nextOverrides[previous.swapWithDate]?.swapWithDate === date) {
+        delete nextOverrides[previous.swapWithDate];
+      }
+
       if (override === null) {
         delete nextOverrides[date];
       } else {
         nextOverrides[date] = override;
+        if (override.type === 'swap' && override.swapWithDate && linkPartner && override.swapWithDate !== date) {
+          nextOverrides[override.swapWithDate] = {
+            type: 'swap',
+            swapWithDate: date,
+            swapNote: override.swapNote,
+          };
+        }
       }
       return { ...prev, shiftOverrides: nextOverrides };
     });
-    const labels: Record<string, string> = {
-      off: 'Día marcado como turno sacado (libre).',
-      swap: 'Día marcado como cambio de turno.',
-      extra: 'Día marcado como turno extra.',
-    };
-    showToast(override ? labels[override] : 'Día restaurado al ciclo 2×2 normal.');
+
+    if (!override) {
+      showToast('Día restaurado al ciclo 2×2 normal.');
+    } else if (override.type === 'swap' && override.swapWithDate) {
+      showToast(`Cambio de turno guardado (⇄ ${override.swapWithDate}).`);
+    } else if (override.type === 'off') {
+      showToast('Día marcado como turno sacado (libre).');
+    } else if (override.type === 'extra') {
+      showToast('Día marcado como turno extra.');
+    } else {
+      showToast('Cambio de turno guardado.');
+    }
   };
 
   const handleAddDayEntry = (entry: {

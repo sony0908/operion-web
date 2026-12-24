@@ -18,6 +18,7 @@ import type {
   PersonalReminder,
   PersonalTask,
   ShiftCycle,
+  ShiftOverrideEntry,
   ShiftOverrideType,
   ShiftSettings,
 } from '../types';
@@ -36,8 +37,8 @@ interface HomeCalendarViewProps {
   tasks: PersonalTask[];
   reminders: PersonalReminder[];
   dayEntries: DayEntry[];
-  shiftOverrides: Record<string, ShiftOverrideType>;
-  onSetShiftOverride: (date: string, override: ShiftOverrideType | null) => void;
+  shiftOverrides: Record<string, ShiftOverrideEntry>;
+  onSetShiftOverride: (date: string, override: ShiftOverrideEntry | null, linkPartner?: boolean) => void;
   onUpdateShiftSettings: (next: ShiftSettings) => void;
   onAddDayEntry: (entry: {
     date: string;
@@ -115,6 +116,12 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   const [dayEntryType, setDayEntryType] = useState<DayEntryType>('note');
   const [dayEntryTime, setDayEntryTime] = useState('');
 
+  // Prompt de cambio de turno (¿por cuál turno cambiaste?)
+  const [swapPromptOpen, setSwapPromptOpen] = useState(false);
+  const [swapWithDate, setSwapWithDate] = useState('');
+  const [swapNote, setSwapNote] = useState('');
+  const [linkSwapPartner, setLinkSwapPartner] = useState(true);
+
   // Modal Configurar Ciclo 2x2
   const [cycleModalOpen, setCycleModalOpen] = useState(false);
   const [anchorDate, setAnchorDate] = useState(shiftSettings.anchorDate);
@@ -177,6 +184,34 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
     setDayEntryType(defaultType);
     setDayText('');
     setDayEntryTime('');
+    setSwapPromptOpen(false);
+    const existing = shiftOverrides[iso];
+    setSwapWithDate(existing?.swapWithDate || '');
+    setSwapNote(existing?.swapNote || '');
+    setLinkSwapPartner(true);
+  };
+
+  const handleSubmitSwap = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDate) return;
+    if (!swapWithDate) {
+      onNotify('Elige la fecha del turno por el cual cambiaste.');
+      return;
+    }
+    if (swapWithDate === selectedDate) {
+      onNotify('La fecha de cambio debe ser distinta al día actual.');
+      return;
+    }
+    onSetShiftOverride(
+      selectedDate,
+      {
+        type: 'swap',
+        swapWithDate,
+        swapNote: swapNote.trim() || undefined,
+      },
+      linkSwapPartner
+    );
+    setSwapPromptOpen(false);
   };
 
   const handleOpenCycleModal = () => {
@@ -307,18 +342,24 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         <div className="operion-calendar-grid">
           {calendarDays.map((day) => {
             const isSelected = selectedDate === day.iso;
-            const overrideClass = day.override
-              ? `override-${day.override}`
+            const overrideType = day.override?.type || null;
+            const overrideClass = overrideType
+              ? `override-${overrideType}`
               : day.working
               ? 'work-day'
               : 'rest-day';
 
             const overrideTag =
-              day.override === 'extra'
+              overrideType === 'extra'
                 ? 'EXTRA'
-                : day.override === 'swap'
-                ? 'CAMBIO'
-                : day.override === 'off'
+                : overrideType === 'swap'
+                ? day.override?.swapWithDate
+                  ? `⇄ ${formatChileDate(parseLocalDate(day.override.swapWithDate), {
+                      day: 'numeric',
+                      month: 'short',
+                    }).replace('.', '')}`
+                  : 'CAMBIO'
+                : overrideType === 'off'
                 ? 'SACADO'
                 : null;
 
@@ -398,17 +439,27 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   {selectedDayInfo.fullLabel}
                 </h2>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  {selectedDayInfo.override === 'extra' && (
+                  {selectedDayInfo.override?.type === 'extra' && (
                     <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#fef3c7] text-[#92400e]">
                       Turno extra
                     </span>
                   )}
-                  {selectedDayInfo.override === 'swap' && (
+                  {selectedDayInfo.override?.type === 'swap' && (
                     <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#ede9fe] text-[#5b21b6]">
                       Cambio de turno
+                      {selectedDayInfo.override.swapWithDate
+                        ? ` ⇄ ${formatChileDate(parseLocalDate(selectedDayInfo.override.swapWithDate), {
+                            weekday: 'short',
+                            day: 'numeric',
+                            month: 'short',
+                          })}`
+                        : ''}
+                      {selectedDayInfo.override.swapNote
+                        ? ` · ${selectedDayInfo.override.swapNote}`
+                        : ''}
                     </span>
                   )}
-                  {selectedDayInfo.override === 'off' && (
+                  {selectedDayInfo.override?.type === 'off' && (
                     <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#f1f5f9] text-[#475569]">
                       Turno sacado (Libre)
                     </span>
@@ -432,7 +483,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
             </div>
 
             {/* Selector rápido de estado del turno para este día */}
-            <div className="px-5 py-3.5 border-b border-[#eef1f4] space-y-2">
+            <div className="px-5 py-3.5 border-b border-[#eef1f4] space-y-2.5">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6] m-0">
                 EDITAR TURNO DE ESTE DÍA
               </p>
@@ -459,12 +510,21 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                     activeClass: 'bg-[#d97706] text-white border-[#d97706]',
                   },
                 ].map((opt) => {
-                  const active = selectedDayInfo.override === opt.id;
+                  const active = (selectedDayInfo.override?.type || null) === opt.id;
                   return (
                     <button
                       key={opt.id || 'normal'}
                       type="button"
-                      onClick={() => onSetShiftOverride(selectedDate, opt.id)}
+                      onClick={() => {
+                        if (opt.id === 'swap') {
+                          setSwapWithDate(selectedDayInfo.override?.swapWithDate || '');
+                          setSwapNote(selectedDayInfo.override?.swapNote || '');
+                          setSwapPromptOpen(true);
+                        } else {
+                          setSwapPromptOpen(false);
+                          onSetShiftOverride(selectedDate, opt.id ? { type: opt.id } : null);
+                        }
+                      }}
                       className={`rounded-lg px-2.5 py-2 text-[11px] font-bold border transition cursor-pointer text-center ${
                         active
                           ? opt.activeClass
@@ -476,6 +536,69 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   );
                 })}
               </div>
+
+              {/* Pregunta: ¿Por cuál turno cambiaste? */}
+              {swapPromptOpen && (
+                <form
+                  onSubmit={handleSubmitSwap}
+                  className="mt-2 rounded-xl border border-[#c4b5fd] bg-[#f5f3ff] p-3.5 space-y-2.5"
+                >
+                  <p className="text-xs font-bold text-[#5b21b6] m-0">
+                    ¿Por cuál turno / fecha hiciste el cambio?
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="grid gap-1 text-[11px] font-bold text-[#5b21b6]">
+                      Fecha del otro turno
+                      <input
+                        type="date"
+                        required
+                        value={swapWithDate}
+                        onChange={(e) => setSwapWithDate(e.target.value)}
+                        className="min-h-[38px] rounded-lg border border-[#c4b5fd] bg-white px-2.5 text-xs font-semibold text-[#172334] outline-[#7c3aed]"
+                      />
+                    </label>
+
+                    <label className="grid gap-1 text-[11px] font-bold text-[#5b21b6]">
+                      Con quién / detalle (opcional)
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={swapNote}
+                        onChange={(e) => setSwapNote(e.target.value)}
+                        placeholder="Ej. Con Juan / turno día"
+                        className="min-h-[38px] rounded-lg border border-[#c4b5fd] bg-white px-2.5 text-xs font-medium text-[#172334] outline-[#7c3aed]"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#4c1d95] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={linkSwapPartner}
+                      onChange={(e) => setLinkSwapPartner(e.target.checked)}
+                      className="accent-[#7c3aed] w-3.5 h-3.5"
+                    />
+                    Marcar también esa otra fecha como cambio en el calendario
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSwapPromptOpen(false)}
+                      className="rounded-lg border border-[#dce4ea] bg-white px-3 py-1.5 text-xs font-bold text-[#607083] cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#7c3aed] hover:bg-[#6d28d9] px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Confirmar cambio
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             {/* Cuadro de texto inmediato para ingresar notas, recordatorios, alarmas, tareas */}

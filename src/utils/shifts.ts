@@ -4,6 +4,7 @@ import type {
   PersonalReminder,
   PersonalTask,
   ShiftCycle,
+  ShiftOverrideEntry,
   ShiftOverrideType,
   ShiftSettings,
 } from '../types';
@@ -70,7 +71,7 @@ export interface LocalCalendarState {
   tasks: PersonalTask[];
   reminders: PersonalReminder[];
   dayEntries: DayEntry[];
-  shiftOverrides: Record<string, ShiftOverrideType>;
+  shiftOverrides: Record<string, ShiftOverrideEntry>;
   shiftSettings: ShiftSettings;
 }
 
@@ -98,6 +99,22 @@ export function getDefaultCalendarState(): LocalCalendarState {
   };
 }
 
+function normalizeOverrides(raw: any): Record<string, ShiftOverrideEntry> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, ShiftOverrideEntry> = {};
+  for (const [dateKey, val] of Object.entries(raw)) {
+    if (typeof val === 'string' && (val === 'off' || val === 'swap' || val === 'extra')) {
+      result[dateKey] = { type: val as ShiftOverrideType };
+    } else if (val && typeof val === 'object' && 'type' in val) {
+      const entry = val as ShiftOverrideEntry;
+      if (entry.type === 'off' || entry.type === 'swap' || entry.type === 'extra') {
+        result[dateKey] = entry;
+      }
+    }
+  }
+  return result;
+}
+
 export function loadCalendarState(): LocalCalendarState {
   const defaults = getDefaultCalendarState();
   try {
@@ -108,8 +125,7 @@ export function loadCalendarState(): LocalCalendarState {
       tasks: Array.isArray(saved.tasks) ? saved.tasks : defaults.tasks,
       reminders: Array.isArray(saved.reminders) ? saved.reminders : defaults.reminders,
       dayEntries: Array.isArray(saved.dayEntries) ? saved.dayEntries : [],
-      shiftOverrides:
-        saved.shiftOverrides && typeof saved.shiftOverrides === 'object' ? saved.shiftOverrides : {},
+      shiftOverrides: normalizeOverrides(saved.shiftOverrides),
       shiftSettings: {
         ...defaults.shiftSettings,
         ...(saved.shiftSettings || {}),

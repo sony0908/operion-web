@@ -4,6 +4,13 @@ export type TaskPriority = 'low' | 'medium' | 'high' | 'critical';
 
 export type ShiftCycle = 'day1' | 'day2' | 'rest1' | 'rest2';
 export type ShiftOverrideType = 'off' | 'swap' | 'extra';
+
+export interface ShiftOverrideEntry {
+  type: ShiftOverrideType;
+  swapWithDate?: string; // YYYY-MM-DD
+  swapNote?: string;
+}
+
 export type PersonalArea = 'personal' | 'work' | 'university' | 'health';
 
 export interface ShiftSettings {
