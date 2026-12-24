@@ -1,6 +1,25 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Settings2, X } from 'lucide-react';
-import type { PersonalArea, PersonalReminder, PersonalTask, ShiftCycle, ShiftSettings } from '../types';
+import {
+  AlarmClock,
+  Bell,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Settings2,
+  StickyNote,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  DayEntry,
+  DayEntryType,
+  PersonalArea,
+  PersonalReminder,
+  PersonalTask,
+  ShiftCycle,
+  ShiftSettings,
+} from '../types';
 import {
   cycleLabel,
   dateKeyFromDateTime,
@@ -16,22 +35,69 @@ interface HomeCalendarViewProps {
   shiftSettings: ShiftSettings;
   tasks: PersonalTask[];
   reminders: PersonalReminder[];
+  dayEntries: DayEntry[];
   onUpdateShiftSettings: (next: ShiftSettings) => void;
-  onAddEntry: (entry: {
-    type: 'task' | 'reminder';
-    title: string;
-    area: PersonalArea;
-    dateTime: string;
+  onAddDayEntry: (entry: {
+    date: string;
+    type: DayEntryType;
+    text: string;
+    time?: string;
+    area?: PersonalArea;
   }) => void;
+  onToggleDayEntry: (id: number) => void;
+  onDeleteDayEntry: (id: number) => void;
+  onToggleLegacyTask: (id: number) => void;
+  onDeleteLegacyTask: (id: number) => void;
+  onDeleteLegacyReminder: (id: number) => void;
   onNotify: (msg: string) => void;
 }
+
+const ENTRY_TYPE_META: Record<
+  DayEntryType,
+  { label: string; badgeClass: string; chipClass: string; icon: React.ComponentType<any>; prefix: string }
+> = {
+  note: {
+    label: 'Nota',
+    badgeClass: 'bg-[#eef2ff] text-[#4338ca]',
+    chipClass: 'bg-white/90 text-[#1e293b]',
+    icon: StickyNote,
+    prefix: '✎',
+  },
+  reminder: {
+    label: 'Recordatorio',
+    badgeClass: 'bg-[#ffeff7] text-[#9d174d]',
+    chipClass: 'bg-[#ffeff7]/90 text-[#802143]',
+    icon: Bell,
+    prefix: '♧',
+  },
+  alarm: {
+    label: 'Alarma',
+    badgeClass: 'bg-[#fff3db] text-[#b45309]',
+    chipClass: 'bg-[#fff3db]/95 text-[#92400e]',
+    icon: AlarmClock,
+    prefix: '⏰',
+  },
+  task: {
+    label: 'Tarea',
+    badgeClass: 'bg-[#e6f8f4] text-[#07685f]',
+    chipClass: 'bg-[#e8fffb]/92 text-[#07685f]',
+    icon: CheckCircle2,
+    prefix: '✓',
+  },
+};
 
 export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   shiftSettings,
   tasks,
   reminders,
+  dayEntries,
   onUpdateShiftSettings,
-  onAddEntry,
+  onAddDayEntry,
+  onToggleDayEntry,
+  onDeleteDayEntry,
+  onToggleLegacyTask,
+  onDeleteLegacyTask,
+  onDeleteLegacyReminder,
   onNotify,
 }) => {
   const [displayedMonth, setDisplayedMonth] = useState<Date>(() => {
@@ -39,12 +105,11 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
 
-  // Modal Añadir
-  const [entryModalOpen, setEntryModalOpen] = useState(false);
-  const [entryTitle, setEntryTitle] = useState('');
-  const [entryType, setEntryType] = useState<'task' | 'reminder'>('task');
-  const [entryArea, setEntryArea] = useState<PersonalArea>('personal');
-  const [entryDate, setEntryDate] = useState('');
+  // Día seleccionado al hacer clic en cualquier celda del calendario
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [dayText, setDayText] = useState('');
+  const [dayEntryType, setDayEntryType] = useState<DayEntryType>('note');
+  const [dayEntryTime, setDayEntryTime] = useState('');
 
   // Modal Configurar Ciclo 2x2
   const [cycleModalOpen, setCycleModalOpen] = useState(false);
@@ -67,8 +132,27 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
       const shift = shiftForDate(iso, shiftSettings);
       const working = isWorkShift(iso, shiftSettings);
 
-      const dayReminders = reminders.filter((r) => dateKeyFromDateTime(r.when) === iso);
-      const dayTasks = tasks.filter((t) => !t.done && t.due === iso);
+      const matchedEntries = dayEntries.filter((e) => e.date === iso && !e.done);
+      const matchedReminders = reminders.filter((r) => dateKeyFromDateTime(r.when) === iso);
+      const matchedTasks = tasks.filter((t) => !t.done && t.due === iso);
+
+      const previewItems = [
+        ...matchedEntries.map((e) => ({
+          id: `de-${e.id}`,
+          type: e.type,
+          title: e.time ? `${e.time} ${e.text}` : e.text,
+        })),
+        ...matchedReminders.map((r) => ({
+          id: `r-${r.id}`,
+          type: 'reminder' as DayEntryType,
+          title: r.title,
+        })),
+        ...matchedTasks.map((t) => ({
+          id: `t-${t.id}`,
+          type: 'task' as DayEntryType,
+          title: t.title,
+        })),
+      ];
 
       return {
         iso,
@@ -77,13 +161,17 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         shift,
         working,
         isToday: iso === today,
-        events: [
-          ...dayReminders.map((r) => ({ id: `r-${r.id}`, type: 'reminder' as const, title: r.title })),
-          ...dayTasks.map((t) => ({ id: `t-${t.id}`, type: 'task' as const, title: t.title })),
-        ],
+        events: previewItems,
       };
     });
-  }, [displayedMonth, shiftSettings, tasks, reminders, today]);
+  }, [displayedMonth, shiftSettings, tasks, reminders, dayEntries, today]);
+
+  const openDayPanel = (iso: string, defaultType: DayEntryType = 'note') => {
+    setSelectedDate(iso);
+    setDayEntryType(defaultType);
+    setDayText('');
+    setDayEntryTime('');
+  };
 
   const handleOpenCycleModal = () => {
     setAnchorDate(shiftSettings.anchorDate);
@@ -93,18 +181,17 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
     setCycleModalOpen(true);
   };
 
-  const handleSubmitEntry = (e: React.FormEvent) => {
+  const handleSubmitDayEntry = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!entryTitle.trim()) return;
-    onAddEntry({
-      type: entryType,
-      title: entryTitle.trim(),
-      area: entryArea,
-      dateTime: entryDate,
+    if (!selectedDate || !dayText.trim()) return;
+    onAddDayEntry({
+      date: selectedDate,
+      type: dayEntryType,
+      text: dayText.trim(),
+      time: dayEntryTime || undefined,
     });
-    setEntryTitle('');
-    setEntryDate('');
-    setEntryModalOpen(false);
+    setDayText('');
+    setDayEntryTime('');
   };
 
   const handleSubmitCycle = (e: React.FormEvent) => {
@@ -124,33 +211,53 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
     month: 'short',
   })} · ${cycleLabel(shiftSettings.anchorCycle)} · ${shiftSettings.workStart}–${shiftSettings.workEnd}`;
 
+  // Datos del día actualmente desplegado
+  const selectedDayInfo = useMemo(() => {
+    if (!selectedDate) return null;
+    const d = parseLocalDate(selectedDate);
+    const fullLabel = formatChileDate(d, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    const shift = shiftForDate(selectedDate, shiftSettings);
+    const working = isWorkShift(selectedDate, shiftSettings);
+
+    const entries = dayEntries.filter((e) => e.date === selectedDate);
+    const dayTasks = tasks.filter((t) => t.due === selectedDate);
+    const dayReminders = reminders.filter((r) => dateKeyFromDateTime(r.when) === selectedDate);
+
+    return { fullLabel, shift, working, entries, dayTasks, dayReminders };
+  }, [selectedDate, shiftSettings, dayEntries, tasks, reminders]);
+
   return (
-    <section className="mx-auto max-w-[1230px] px-5 sm:px-10 py-8 sm:py-11">
-      {/* Encabezado minimalista: Calendario de turnos + Botón Añadir en verde */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <div>
-          <p className="text-[10px] font-bold tracking-[1.25px] uppercase text-[#91a0b0] mb-1">
-            PLANIFICACIÓN · CICLO 2×2
+    <section className="w-full flex flex-col">
+      {/* Barra superior compacta a ancho completo: sin tarjeta, botón Añadir en verde */}
+      <div className="w-full px-3 sm:px-6 py-3 bg-[#f6f8fa] flex items-center justify-between gap-2 border-b border-[#e7ecf1]">
+        <div className="min-w-0">
+          <p className="text-[10px] font-bold tracking-[1.1px] uppercase text-[#8a99aa] m-0">
+            TURNO 2×2 · TOCA UN DÍA PARA ANOTAR
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#172334] m-0">
-            Calendario de turnos
-          </h1>
+          <p className="text-xs font-semibold text-[#172334] truncate m-0">
+            {baseStatusText}
+          </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleOpenCycleModal}
-            className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#b9e7e0] bg-[#f4fdfb] px-3.5 py-2.5 text-xs font-bold text-[#078e85] hover:bg-[#e5faf6] transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#b9e7e0] bg-white px-2.5 sm:px-3 py-2 text-xs font-bold text-[#078e85] hover:bg-[#e5faf6] transition cursor-pointer"
           >
             <Settings2 className="w-3.5 h-3.5" />
-            Configurar ciclo
+            <span className="hidden xs:inline sm:inline">Ciclo</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setEntryModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] px-4 py-2.5 text-sm font-bold text-white shadow-[0_6px_14px_rgba(19,184,166,0.28)] transition cursor-pointer"
+            onClick={() => openDayPanel(selectedDate || today, 'note')}
+            className="inline-flex items-center gap-1 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[0_4px_12px_rgba(19,184,166,0.28)] transition cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[2.6]" />
             Añadir
@@ -158,51 +265,41 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         </div>
       </div>
 
-      {/* Calendario fiel a operion-app */}
-      <div className="operion-calendar-card">
-        <div className="min-h-[72px] px-4 sm:px-5 py-3.5 text-[#f7fbff] grid grid-cols-1 md:grid-cols-3 items-center gap-3 border-b border-[#3a4959]">
-          <span className="hidden md:block text-[9px] tracking-[1.2px] font-bold text-[#aebccc]">
-            TURNO · AGENDA · RECORDATORIOS
-          </span>
+      {/* Calendario a ancho completo (sin tarjeta ni márgenes laterales) */}
+      <div className="operion-calendar-full">
+        <div className="px-2 sm:px-6 py-2.5 sm:py-3 text-[#f7fbff] flex items-center justify-between gap-2 border-b border-[#3a4959]">
+          <button
+            type="button"
+            onClick={() =>
+              setDisplayedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
+            }
+            aria-label="Mes anterior"
+            className="w-9 h-9 rounded-lg hover:bg-[#3a4959] grid place-items-center text-[#f6f2e9] transition cursor-pointer"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
 
-          <div className="flex items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                setDisplayedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
-              }
-              aria-label="Mes anterior"
-              className="w-8 h-8 rounded-[7px] hover:bg-[#3a4959] grid place-items-center text-[#f6f2e9] transition cursor-pointer"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
+          <strong className="text-center font-display text-base sm:text-2xl font-semibold uppercase tracking-wide">
+            {monthTitle}
+          </strong>
 
-            <strong className="min-w-[185px] text-center font-display text-lg sm:text-2xl font-semibold uppercase tracking-wide">
-              {monthTitle}
-            </strong>
-
-            <button
-              type="button"
-              onClick={() =>
-                setDisplayedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
-              }
-              aria-label="Mes siguiente"
-              className="w-8 h-8 rounded-[7px] hover:bg-[#3a4959] grid place-items-center text-[#f6f2e9] transition cursor-pointer"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-
-          <span className="hidden md:block text-right text-[10px] tracking-[1px] font-bold text-[#81e1d4]">
-            {baseStatusText}
-          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setDisplayedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
+            }
+            aria-label="Mes siguiente"
+            className="w-9 h-9 rounded-lg hover:bg-[#3a4959] grid place-items-center text-[#f6f2e9] transition cursor-pointer"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
         </div>
 
         <div className="grid grid-cols-7 bg-[#263342]">
           {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => (
             <span
               key={day}
-              className="text-center uppercase py-3 text-[10px] sm:text-[11px] font-bold tracking-wider text-[#b5c0cd]"
+              className="text-center uppercase py-2 text-[10px] sm:text-[11px] font-bold tracking-wider text-[#b5c0cd]"
             >
               {day}
             </span>
@@ -210,164 +307,333 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         </div>
 
         <div className="operion-calendar-grid">
-          {calendarDays.map((day) => (
-            <div
-              key={day.iso}
-              className={`operion-calendar-day ${day.inMonth ? '' : 'muted-day'} ${
-                day.working ? 'work-day' : 'rest-day'
-              } ${day.isToday ? 'today' : ''}`}
-            >
-              <span
-                className={`w-6 h-6 rounded-full grid place-items-center ml-auto text-xs sm:text-sm font-bold ${
-                  day.isToday ? 'bg-[#0d9e91] text-white' : ''
-                }`}
+          {calendarDays.map((day) => {
+            const isSelected = selectedDate === day.iso;
+            return (
+              <button
+                key={day.iso}
+                type="button"
+                onClick={() => openDayPanel(day.iso)}
+                className={`operion-calendar-day ${day.inMonth ? '' : 'muted-day'} ${
+                  day.working ? 'work-day' : 'rest-day'
+                } ${day.isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}`}
               >
-                {day.dayNumber}
-              </span>
-
-              <span className="pointer-events-none absolute inset-0 grid place-items-center pt-4 font-display text-lg sm:text-2xl font-medium opacity-85">
-                {day.working ? 'T' : ''}
-                <small className="absolute bottom-2 left-2 font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider opacity-85">
-                  {day.shift}
-                  {day.working ? ` · ${shiftSettings.workStart}` : ''}
-                </small>
-              </span>
-
-              <div className="relative z-10 mt-1 grid gap-1">
-                {day.events.slice(0, 2).map((ev) => (
+                <div className="w-full flex items-center justify-between gap-0.5 relative z-10">
+                  <span className="text-[8px] sm:text-[10px] font-bold uppercase tracking-tight opacity-80 truncate">
+                    {day.shift.replace('Día ', 'D').replace('Libre ', 'L')}
+                  </span>
                   <span
-                    key={ev.id}
-                    className={`truncate rounded px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-xs ${
-                      ev.type === 'reminder'
-                        ? 'bg-[#ffeff7]/90 text-[#802143]'
-                        : 'bg-[#e8fffb]/90 text-[#07685f]'
+                    className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full grid place-items-center text-[11px] sm:text-sm font-bold shrink-0 ${
+                      day.isToday ? 'bg-[#0d9e91] text-white' : ''
                     }`}
                   >
-                    {ev.type === 'reminder' ? '♧ ' : '✓ '}
-                    {ev.title}
+                    {day.dayNumber}
                   </span>
-                ))}
-              </div>
-            </div>
-          ))}
+                </div>
+
+                {/* Marca de turno sutil */}
+                <span className="pointer-events-none absolute inset-0 grid place-items-center pt-3 font-display text-sm sm:text-xl font-medium opacity-25">
+                  {day.working ? 'T' : ''}
+                </span>
+
+                {/* Eventos/Notas/Alarmas del día */}
+                <div className="relative z-10 mt-1 w-full grid gap-0.5 sm:gap-1">
+                  {day.events.slice(0, 2).map((ev) => {
+                    const meta = ENTRY_TYPE_META[ev.type];
+                    return (
+                      <span
+                        key={ev.id}
+                        className={`block w-full truncate rounded px-1 py-0.5 text-[8px] sm:text-[10px] font-bold leading-tight ${meta.chipClass}`}
+                      >
+                        {meta.prefix} {ev.title}
+                      </span>
+                    );
+                  })}
+                  {day.events.length > 2 && (
+                    <span className="text-[8px] sm:text-[9px] font-bold opacity-80 px-1">
+                      +{day.events.length - 2} más
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Leyenda del calendario */}
-      <div className="mt-3.5 flex flex-wrap items-center gap-4 text-xs text-[#8391a1]">
+      {/* Leyenda compacta */}
+      <div className="px-3 sm:px-6 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[#7c8b9c] bg-[#f6f8fa]">
         <span className="inline-flex items-center gap-1.5">
           <i className="w-2.5 h-2.5 rounded-[2px] bg-[#ed8ebc] inline-block" />
           Turno {shiftSettings.workStart}–{shiftSettings.workEnd}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <i className="w-2.5 h-2.5 rounded-[2px] bg-[#d4e0ed] inline-block border border-[#c0cedd]" />
-          Libre / descanso
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <i className="w-2.5 h-2.5 rounded-[2px] bg-[#db6695] inline-block" />
-          Recordatorio
+          Libre
         </span>
         <span className="inline-flex items-center gap-1.5">
           <i className="w-2.5 h-2.5 rounded-[2px] bg-[#13b8a6] inline-block" />
-          Tarea
+          Hoy
         </span>
+        <span className="text-[#96a3b2]">· Toca cualquier día para desplegar notas, alarmas o recordatorios</span>
       </div>
 
-      {/* Modal Añadir Tarea / Recordatorio */}
-      {entryModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#101d2d]/50 backdrop-blur-[1px] grid place-items-center p-4">
-          <form
-            onSubmit={handleSubmitEntry}
-            className="w-full max-w-[440px] rounded-[15px] bg-white p-6 shadow-2xl border border-[#e7ecf1]"
+      {/* PANEL DESPLEGABLE DEL DÍA (Bottom Sheet en celular / Modal limpio en escritorio) */}
+      {selectedDate && selectedDayInfo && (
+        <div
+          onClick={() => setSelectedDate(null)}
+          className="fixed inset-0 z-50 bg-[#101d2d]/55 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-[500px] max-h-[88vh] overflow-y-auto rounded-t-[20px] sm:rounded-[18px] bg-white shadow-2xl border-t sm:border border-[#e7ecf1] flex flex-col"
           >
-            <div className="flex items-start justify-between gap-4 mb-5">
+            {/* Indicador visual de bottom sheet en móvil */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
+              <span className="w-10 h-1 rounded-full bg-[#dce4ea]" />
+            </div>
+
+            {/* Cabecera del día */}
+            <div className="px-5 pt-3 sm:pt-5 pb-3.5 border-b border-[#eef1f4] flex items-start justify-between gap-3">
               <div>
-                <p className="text-[10px] font-bold tracking-[1.25px] uppercase text-[#91a0b0] m-0">
-                  {entryType === 'task' ? 'NUEVA TAREA' : 'NUEVO RECORDATORIO'}
+                <p className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#91a0b0] m-0">
+                  DETALLE DEL DÍA
                 </p>
-                <h2 className="text-xl font-semibold text-[#172334] mt-1 m-0">
-                  {entryType === 'task' ? '¿Qué quieres hacer?' : '¿Qué necesitas recordar?'}
+                <h2 className="text-lg sm:text-xl font-bold text-[#172334] capitalize mt-0.5 m-0">
+                  {selectedDayInfo.fullLabel}
                 </h2>
+                <span
+                  className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    selectedDayInfo.working
+                      ? 'bg-[#fce4ef] text-[#8a1d4f]'
+                      : 'bg-[#e6eff8] text-[#1f3b5c]'
+                  }`}
+                >
+                  {selectedDayInfo.shift} ·{' '}
+                  {selectedDayInfo.working
+                    ? `Turno ${shiftSettings.workStart}–${shiftSettings.workEnd}`
+                    : 'Día libre / descanso'}
+                </span>
               </div>
+
               <button
                 type="button"
-                onClick={() => setEntryModalOpen(false)}
-                aria-label="Cerrar"
-                className="w-8 h-8 rounded-full bg-[#f1f4f6] text-[#657484] hover:bg-[#e5eaee] grid place-items-center cursor-pointer"
+                onClick={() => setSelectedDate(null)}
+                aria-label="Cerrar día"
+                className="w-9 h-9 rounded-full bg-[#f1f4f6] text-[#657484] hover:bg-[#e5eaee] grid place-items-center shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-3.5">
-              <label className="grid gap-1.5 text-xs font-bold text-[#607083]">
-                Nombre
-                <input
-                  type="text"
-                  maxLength={90}
-                  required
-                  value={entryTitle}
-                  onChange={(e) => setEntryTitle(e.target.value)}
-                  placeholder="Ej. Comprar comida para el turno"
-                  className="min-h-[41px] w-full rounded-lg border border-[#dce4ea] px-3 py-2 text-sm font-medium text-[#172334] outline-[#13b8a6]"
-                />
-              </label>
-
-              <div className="grid grid-cols-2 gap-3">
-                <label className="grid gap-1.5 text-xs font-bold text-[#607083]">
-                  Tipo
-                  <select
-                    value={entryType}
-                    onChange={(e) => setEntryType(e.target.value as 'task' | 'reminder')}
-                    className="min-h-[41px] w-full rounded-lg border border-[#dce4ea] px-3 py-2 text-sm font-medium text-[#172334] bg-white outline-[#13b8a6]"
-                  >
-                    <option value="task">Tarea</option>
-                    <option value="reminder">Recordatorio</option>
-                  </select>
-                </label>
-
-                <label className="grid gap-1.5 text-xs font-bold text-[#607083]">
-                  Área
-                  <select
-                    value={entryArea}
-                    onChange={(e) => setEntryArea(e.target.value as PersonalArea)}
-                    className="min-h-[41px] w-full rounded-lg border border-[#dce4ea] px-3 py-2 text-sm font-medium text-[#172334] bg-white outline-[#13b8a6]"
-                  >
-                    <option value="personal">Personal</option>
-                    <option value="work">Trabajo</option>
-                    <option value="university">Universidad</option>
-                    <option value="health">Salud</option>
-                  </select>
-                </label>
+            {/* Cuadro de texto inmediato para ingresar notas, recordatorios, alarmas, tareas */}
+            <form onSubmit={handleSubmitDayEntry} className="p-5 border-b border-[#eef1f4] space-y-3 bg-[#fafcfd]">
+              <div className="flex flex-wrap gap-1.5">
+                {(['note', 'reminder', 'alarm', 'task'] as DayEntryType[]).map((t) => {
+                  const meta = ENTRY_TYPE_META[t];
+                  const Icon = meta.icon;
+                  const active = dayEntryType === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setDayEntryType(t)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-[#101d2d] text-[#55dacd] border-[#101d2d]'
+                          : 'bg-white text-[#607083] border-[#dce4ea] hover:border-[#13b8a6]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {meta.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              <label className="grid gap-1.5 text-xs font-bold text-[#607083]">
-                Fecha y hora (opcional)
-                <input
-                  type="datetime-local"
-                  value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
-                  className="min-h-[41px] w-full rounded-lg border border-[#dce4ea] px-3 py-2 text-sm font-medium text-[#172334] outline-[#13b8a6]"
-                />
-              </label>
-            </div>
+              <textarea
+                rows={3}
+                required
+                value={dayText}
+                onChange={(e) => setDayText(e.target.value)}
+                placeholder={
+                  dayEntryType === 'alarm'
+                    ? 'Ej. Alarma para tomar medicamento o salir al turno...'
+                    : dayEntryType === 'reminder'
+                    ? 'Ej. Control médico, llamada importante, pago...'
+                    : dayEntryType === 'task'
+                    ? 'Ej. Terminar avance o comprar colación...'
+                    : 'Escribe una nota rápida para este día...'
+                }
+                className="w-full rounded-xl border border-[#dce4ea] bg-white p-3 text-sm text-[#172334] outline-[#13b8a6] resize-none"
+              />
 
-            <button
-              type="submit"
-              className="mt-6 w-full rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] py-2.5 text-sm font-bold text-white shadow-[0_6px_12px_rgba(19,184,166,0.25)] transition cursor-pointer"
-            >
-              Guardar en Operion
-            </button>
-          </form>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#607083]">
+                  Hora (opcional)
+                  <input
+                    type="time"
+                    value={dayEntryTime}
+                    onChange={(e) => setDayEntryTime(e.target.value)}
+                    className="rounded-lg border border-[#dce4ea] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#172334] outline-[#13b8a6]"
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={!dayText.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-50 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[0_4px_10px_rgba(19,184,166,0.25)] transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Guardar {ENTRY_TYPE_META[dayEntryType].label.toLowerCase()}
+                </button>
+              </div>
+            </form>
+
+            {/* Registros guardados para este día */}
+            <div className="p-5 space-y-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6] m-0">
+                GUARDADO EN ESTE DÍA (
+                {selectedDayInfo.entries.length +
+                  selectedDayInfo.dayTasks.length +
+                  selectedDayInfo.dayReminders.length}
+                )
+              </p>
+
+              {selectedDayInfo.entries.length === 0 &&
+              selectedDayInfo.dayTasks.length === 0 &&
+              selectedDayInfo.dayReminders.length === 0 ? (
+                <p className="text-xs text-[#91a0b0] py-4 text-center m-0">
+                  No hay notas, alarmas ni recordatorios para este día. Usa el cuadro de arriba para añadir uno.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {selectedDayInfo.entries.map((entry) => {
+                    const meta = ENTRY_TYPE_META[entry.type];
+                    return (
+                      <div
+                        key={`de-${entry.id}`}
+                        className="rounded-xl border border-[#e7ecf1] bg-white p-3 flex items-start justify-between gap-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onToggleDayEntry(entry.id)}
+                          className="flex items-start gap-2.5 text-left flex-1 min-w-0 cursor-pointer bg-transparent border-0 p-0"
+                        >
+                          <CheckCircle2
+                            className={`w-4 h-4 mt-0.5 shrink-0 ${
+                              entry.done ? 'text-[#13b8a6]' : 'text-[#c3cdd7]'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meta.badgeClass}`}
+                              >
+                                {meta.label}
+                              </span>
+                              {entry.time && (
+                                <span className="text-[11px] font-bold text-[#607083]">
+                                  {entry.time}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              className={`text-xs sm:text-sm font-medium m-0 break-words ${
+                                entry.done ? 'line-through text-[#9aa7b5]' : 'text-[#172334]'
+                              }`}
+                            >
+                              {entry.text}
+                            </p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onDeleteDayEntry(entry.id)}
+                          aria-label="Eliminar registro"
+                          className="p-1.5 rounded-lg text-[#9aa7b5] hover:text-[#e11d48] hover:bg-[#fff1f2] cursor-pointer bg-transparent border-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {selectedDayInfo.dayReminders.map((r) => (
+                    <div
+                      key={`r-${r.id}`}
+                      className="rounded-xl border border-[#e7ecf1] bg-white p-3 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#ffeff7] text-[#9d174d]">
+                          Recordatorio
+                        </span>
+                        <p className="text-xs sm:text-sm font-medium text-[#172334] mt-1 m-0">
+                          {r.title}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteLegacyReminder(r.id)}
+                        aria-label="Eliminar recordatorio"
+                        className="p-1.5 rounded-lg text-[#9aa7b5] hover:text-[#e11d48] hover:bg-[#fff1f2] cursor-pointer bg-transparent border-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+
+                  {selectedDayInfo.dayTasks.map((t) => (
+                    <div
+                      key={`t-${t.id}`}
+                      className="rounded-xl border border-[#e7ecf1] bg-white p-3 flex items-center justify-between gap-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleLegacyTask(t.id)}
+                        className="flex items-center gap-2.5 text-left flex-1 min-w-0 cursor-pointer bg-transparent border-0 p-0"
+                      >
+                        <CheckCircle2
+                          className={`w-4 h-4 shrink-0 ${
+                            t.done ? 'text-[#13b8a6]' : 'text-[#c3cdd7]'
+                          }`}
+                        />
+                        <span
+                          className={`text-xs sm:text-sm font-medium ${
+                            t.done ? 'line-through text-[#9aa7b5]' : 'text-[#172334]'
+                          }`}
+                        >
+                          {t.title}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteLegacyTask(t.id)}
+                        aria-label="Eliminar tarea"
+                        className="p-1.5 rounded-lg text-[#9aa7b5] hover:text-[#e11d48] hover:bg-[#fff1f2] cursor-pointer bg-transparent border-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
       {/* Modal Configurar Ciclo 2x2 */}
       {cycleModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#101d2d]/50 backdrop-blur-[1px] grid place-items-center p-4">
+        <div
+          onClick={() => setCycleModalOpen(false)}
+          className="fixed inset-0 z-50 bg-[#101d2d]/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4"
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmitCycle}
-            className="w-full max-w-[440px] rounded-[15px] bg-white p-6 shadow-2xl border border-[#e7ecf1]"
+            className="w-full sm:max-w-[440px] rounded-t-[20px] sm:rounded-[15px] bg-white p-6 shadow-2xl border border-[#e7ecf1]"
           >
             <div className="flex items-start justify-between gap-4 mb-3">
               <div>

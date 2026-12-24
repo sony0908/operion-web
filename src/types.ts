@@ -27,6 +27,19 @@ export interface PersonalReminder {
   when: string;
 }
 
+export type DayEntryType = 'note' | 'reminder' | 'alarm' | 'task';
+
+export interface DayEntry {
+  id: number;
+  date: string; // YYYY-MM-DD
+  type: DayEntryType;
+  text: string;
+  time?: string; // HH:MM
+  area?: PersonalArea;
+  done?: boolean;
+  createdAt: string;
+}
+
 export interface ProjectCompactContext {
   stack: string[];
   architecture: string;

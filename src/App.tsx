@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {
   AILearningProfile,
+  DayEntryType,
   GeneratedSkillDraft,
   GitHubRepoSummary,
   PersonalArea,
@@ -21,7 +22,6 @@ import {
   formatChileDate,
   loadCalendarState,
   saveCalendarState,
-  todayISO,
 } from './utils/shifts';
 import { HomeCalendarView } from './components/HomeCalendarView';
 import { ProjectsControlView } from './components/ProjectsControlView';
@@ -215,30 +215,75 @@ export default function App() {
     setCalendarState((prev) => ({ ...prev, shiftSettings: next }));
   };
 
-  const handleAddCalendarEntry = (entry: {
-    type: 'task' | 'reminder';
-    title: string;
-    area: PersonalArea;
-    dateTime: string;
+  const handleAddDayEntry = (entry: {
+    date: string;
+    type: DayEntryType;
+    text: string;
+    time?: string;
+    area?: PersonalArea;
   }) => {
     const newId = Date.now() + Math.floor(Math.random() * 1000);
-    if (entry.type === 'task') {
-      const due = entry.dateTime ? entry.dateTime.slice(0, 10) : todayISO();
-      setCalendarState((prev) => ({
-        ...prev,
-        tasks: [{ id: newId, title: entry.title, area: entry.area, due, done: false }, ...prev.tasks],
-      }));
-      showToast('Tarea añadida al calendario.');
-    } else {
-      const when = entry.dateTime
-        ? new Date(entry.dateTime).toISOString()
-        : new Date(Date.now() + 3600000).toISOString();
-      setCalendarState((prev) => ({
-        ...prev,
-        reminders: [...prev.reminders, { id: newId, title: entry.title, area: entry.area, when }],
-      }));
-      showToast('Recordatorio añadido al calendario.');
-    }
+    setCalendarState((prev) => ({
+      ...prev,
+      dayEntries: [
+        {
+          id: newId,
+          date: entry.date,
+          type: entry.type,
+          text: entry.text,
+          time: entry.time,
+          area: entry.area,
+          done: false,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev.dayEntries,
+      ],
+    }));
+    const labelMap: Record<DayEntryType, string> = {
+      note: 'Nota guardada',
+      reminder: 'Recordatorio guardado',
+      alarm: 'Alarma guardada',
+      task: 'Tarea guardada',
+    };
+    showToast(`${labelMap[entry.type]} en el día.`);
+  };
+
+  const handleToggleDayEntry = (id: number) => {
+    setCalendarState((prev) => ({
+      ...prev,
+      dayEntries: prev.dayEntries.map((e) => (e.id === id ? { ...e, done: !e.done } : e)),
+    }));
+  };
+
+  const handleDeleteDayEntry = (id: number) => {
+    setCalendarState((prev) => ({
+      ...prev,
+      dayEntries: prev.dayEntries.filter((e) => e.id !== id),
+    }));
+    showToast('Registro eliminado.');
+  };
+
+  const handleToggleLegacyTask = (id: number) => {
+    setCalendarState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+    }));
+  };
+
+  const handleDeleteLegacyTask = (id: number) => {
+    setCalendarState((prev) => ({
+      ...prev,
+      tasks: prev.tasks.filter((t) => t.id !== id),
+    }));
+    showToast('Tarea eliminada.');
+  };
+
+  const handleDeleteLegacyReminder = (id: number) => {
+    setCalendarState((prev) => ({
+      ...prev,
+      reminders: prev.reminders.filter((r) => r.id !== id),
+    }));
+    showToast('Recordatorio eliminado.');
   };
 
   const handleCreateProject = async (payload: { name: string; purpose: string; repo_ref?: string }) => {
@@ -335,14 +380,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#f6f8fa] text-[#172334] flex flex-col">
-      {/* Topbar limpia con botón hamburguesa siempre accesible */}
-      <header className="sticky top-0 z-30 h-[68px] px-4 sm:px-8 border-b border-[#e7ecf1] bg-white/90 backdrop-blur-md flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      {/* Topbar limpia y compacta para celular con botón hamburguesa siempre accesible */}
+      <header className="sticky top-0 z-30 h-[56px] sm:h-[64px] px-3 sm:px-6 border-b border-[#e7ecf1] bg-white/95 backdrop-blur-md flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
             aria-label="Abrir menú lateral"
-            className="w-10 h-10 rounded-xl border border-[#e7ecf1] bg-[#f6f8fa] hover:bg-[#eaf3f7] text-[#172334] grid place-items-center transition cursor-pointer"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-[#e7ecf1] bg-[#f6f8fa] hover:bg-[#eaf3f7] text-[#172334] grid place-items-center transition cursor-pointer"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -350,18 +395,18 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveView('home')}
-            className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer"
+            className="flex items-center gap-2 bg-transparent border-0 p-0 cursor-pointer"
           >
-            <span className="w-8 h-8 rounded-[10px] grid place-items-center text-white font-display font-bold text-lg bg-gradient-to-br from-[#16c5b2] to-[#078f86]">
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-[9px] grid place-items-center text-white font-display font-bold text-base sm:text-lg bg-gradient-to-br from-[#16c5b2] to-[#078f86]">
               O
             </span>
-            <span className="font-display font-bold text-2xl tracking-[-1px] text-[#172334]">
+            <span className="font-display font-bold text-xl sm:text-2xl tracking-[-1px] text-[#172334]">
               operion
             </span>
           </button>
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
           <FirebaseQuotaBar onNotify={showToast} />
           <span className="hidden lg:inline text-xs font-medium text-[#7e8b9d] capitalize">
             {todayFormatted}
@@ -370,7 +415,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveView('settings')}
             aria-label="Perfil de Erick"
-            className="w-9 h-9 rounded-full bg-[#6555c8] text-white text-sm font-bold grid place-items-center cursor-pointer"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#6555c8] text-white text-xs sm:text-sm font-bold grid place-items-center cursor-pointer"
           >
             E
           </button>
@@ -456,8 +501,14 @@ export default function App() {
             shiftSettings={calendarState.shiftSettings}
             tasks={calendarState.tasks}
             reminders={calendarState.reminders}
+            dayEntries={calendarState.dayEntries}
             onUpdateShiftSettings={handleUpdateShiftSettings}
-            onAddEntry={handleAddCalendarEntry}
+            onAddDayEntry={handleAddDayEntry}
+            onToggleDayEntry={handleToggleDayEntry}
+            onDeleteDayEntry={handleDeleteDayEntry}
+            onToggleLegacyTask={handleToggleLegacyTask}
+            onDeleteLegacyTask={handleDeleteLegacyTask}
+            onDeleteLegacyReminder={handleDeleteLegacyReminder}
             onNotify={showToast}
           />
         )}

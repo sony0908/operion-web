@@ -16,6 +16,7 @@
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html {
@@ -28,36 +29,41 @@ body {
   color: var(--ink);
   font-family: "DM Sans", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 h1, h2, h3, .font-display {
   font-family: "Outfit", "DM Sans", sans-serif;
 }
 
-/* Calendario 2x2 fiel a la estética de operion-app */
-.operion-calendar-card {
-  overflow: hidden;
-  border-radius: 17px;
+/* Calendario 2x2 a ancho completo (sin tarjeta, optimizado para móvil y escritorio) */
+.operion-calendar-full {
+  width: 100%;
   background: #263342;
-  box-shadow: 0 16px 32px rgba(25, 42, 58, 0.13);
 }
 
 .operion-calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  grid-auto-rows: 132px;
-  border-top: 4px solid #101a25;
+  grid-auto-rows: minmax(112px, 1fr);
+  border-top: 2px solid #101a25;
 }
 
 .operion-calendar-day {
-  border-right: 3px solid #101a25;
-  border-bottom: 3px solid #101a25;
-  padding: 8px;
+  border: 0;
+  border-right: 2px solid #101a25;
+  border-bottom: 2px solid #101a25;
+  padding: 6px;
   position: relative;
   overflow: hidden;
   background: #d6e1ed;
   color: #172435;
-  transition: filter 0.15s ease;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.1s ease;
 }
 
 .operion-calendar-day:nth-child(7n) {
@@ -65,8 +71,12 @@ h1, h2, h3, .font-display {
 }
 
 .operion-calendar-day:hover {
-  filter: brightness(0.96);
+  filter: brightness(0.95);
   z-index: 1;
+}
+
+.operion-calendar-day:active {
+  filter: brightness(0.9);
 }
 
 .operion-calendar-day.work-day {
@@ -90,13 +100,32 @@ h1, h2, h3, .font-display {
 }
 
 .operion-calendar-day.today {
-  outline: 4px solid #14b8a6;
-  outline-offset: -4px;
+  outline: 3px solid #14b8a6;
+  outline-offset: -3px;
+  z-index: 2;
+}
+
+.operion-calendar-day.selected-day {
+  outline: 3px solid #101d2d;
+  outline-offset: -3px;
+  z-index: 3;
 }
 
 @media (max-width: 768px) {
   .operion-calendar-grid {
-    grid-auto-rows: 92px;
+    grid-auto-rows: minmax(78px, auto);
+    border-top-width: 1px;
+  }
+
+  .operion-calendar-day {
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    padding: 4px 3px;
+  }
+
+  .operion-calendar-day.today {
+    outline-width: 2.5px;
+    outline-offset: -2.5px;
   }
 }
 
