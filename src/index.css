@@ -43,11 +43,11 @@ h1, h2, h3, .font-display {
   font-family: "Outfit", "DM Sans", sans-serif;
 }
 
-/* Calendario 2x2 a ancho completo (sin tarjeta, optimizado para móvil y escritorio) */
+/* Calendario 2x2 a ancho completo armonizado con la paleta Operion (navy + teal + blanco limpio) */
 .operion-calendar-full {
   width: 100%;
   max-width: 100%;
-  background: #263342;
+  background: #ffffff;
 }
 
 .operion-calendar-grid {
@@ -55,26 +55,27 @@ h1, h2, h3, .font-display {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: minmax(112px, 1fr);
-  border-top: 2px solid #101a25;
+  border-top: 1px solid #dbe4ec;
+  background: #f6f8fa;
 }
 
 .operion-calendar-day {
   min-width: 0;
   width: 100%;
   border: 0;
-  border-right: 2px solid #101a25;
-  border-bottom: 2px solid #101a25;
+  border-right: 1px solid #dbe4ec;
+  border-bottom: 1px solid #dbe4ec;
   padding: 6px;
   position: relative;
   overflow: hidden;
-  background: #d6e1ed;
-  color: #172435;
+  background: #ffffff;
+  color: #172334;
   text-align: left;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   cursor: pointer;
-  transition: filter 0.14s ease, transform 0.1s ease;
+  transition: background-color 0.14s ease, filter 0.14s ease;
 }
 
 .operion-calendar-day:nth-child(7n) {
@@ -82,61 +83,58 @@ h1, h2, h3, .font-display {
 }
 
 .operion-calendar-day:hover {
-  filter: brightness(0.95);
+  filter: brightness(0.97);
   z-index: 1;
 }
 
 .operion-calendar-day:active {
-  filter: brightness(0.9);
+  filter: brightness(0.94);
 }
 
 .operion-calendar-day.work-day {
-  background: #ed8ebc;
-  color: #53122f;
+  background: #def6f2;
+  color: #0b5d56;
 }
 
 .operion-calendar-day.rest-day {
-  background: #d4e0ed;
-  color: #172435;
+  background: #ffffff;
+  color: #172334;
 }
 
 .operion-calendar-day.muted-day {
-  background: rgba(212, 224, 237, 0.22);
-  color: rgba(206, 215, 225, 0.52);
+  background: rgba(246, 248, 250, 0.72);
+  color: rgba(126, 139, 157, 0.45);
 }
 
 .operion-calendar-day.muted-day.work-day {
-  background: rgba(237, 142, 188, 0.22);
-  color: rgba(234, 213, 224, 0.52);
+  background: rgba(19, 184, 166, 0.08);
+  color: rgba(11, 93, 86, 0.42);
 }
 
 .operion-calendar-day.today {
-  outline: 3px solid #14b8a6;
-  outline-offset: -3px;
+  outline: 2.5px solid #13b8a6;
+  outline-offset: -2.5px;
   z-index: 2;
 }
 
 .operion-calendar-day.selected-day {
-  outline: 3px solid #101d2d;
-  outline-offset: -3px;
+  outline: 2.5px solid #101d2d;
+  outline-offset: -2.5px;
   z-index: 3;
 }
 
 @media (max-width: 768px) {
   .operion-calendar-grid {
     grid-auto-rows: minmax(68px, calc((100dvh - 188px) / 6));
-    border-top-width: 1px;
   }
 
   .operion-calendar-day {
-    border-right-width: 1px;
-    border-bottom-width: 1px;
     padding: 3px 2px;
   }
 
   .operion-calendar-day.today {
-    outline-width: 2.5px;
-    outline-offset: -2.5px;
+    outline-width: 2px;
+    outline-offset: -2px;
   }
 }
 

@@ -257,14 +257,14 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
 
       {/* Calendario a ancho completo (sin tarjeta ni márgenes laterales) */}
       <div className="operion-calendar-full">
-        <div className="px-2 sm:px-6 py-2.5 sm:py-3 text-[#f7fbff] flex items-center justify-between gap-2 border-b border-[#3a4959]">
+        <div className="px-2 sm:px-6 py-2.5 sm:py-3 bg-[#101d2d] text-[#f7fbff] flex items-center justify-between gap-2 border-b border-[#1f3147]">
           <button
             type="button"
             onClick={() =>
               setDisplayedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
             }
             aria-label="Mes anterior"
-            className="w-9 h-9 rounded-lg hover:bg-[#3a4959] grid place-items-center text-[#f6f2e9] transition cursor-pointer"
+            className="w-9 h-9 rounded-lg hover:bg-[#1b2b3d] grid place-items-center text-[#eaf3f7] transition cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -279,17 +279,17 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
               setDisplayedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
             }
             aria-label="Mes siguiente"
-            className="w-9 h-9 rounded-lg hover:bg-[#3a4959] grid place-items-center text-[#f6f2e9] transition cursor-pointer"
+            className="w-9 h-9 rounded-lg hover:bg-[#1b2b3d] grid place-items-center text-[#eaf3f7] transition cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="grid grid-cols-7 bg-[#263342]">
+        <div className="grid grid-cols-7 bg-[#152436]">
           {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => (
             <span
               key={day}
-              className="text-center uppercase py-2 text-[10px] sm:text-[11px] font-bold tracking-wider text-[#b5c0cd]"
+              className="text-center uppercase py-2 text-[10px] sm:text-[11px] font-bold tracking-wider text-[#9dacbd]"
             >
               {day}
             </span>
@@ -368,7 +368,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   {selectedDayInfo.fullLabel}
                 </h2>
                 {selectedDayInfo.working && (
-                  <span className="mt-1.5 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#fce4ef] text-[#8a1d4f]">
+                  <span className="mt-1.5 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#def6f2] text-[#0b5d56]">
                     {selectedDayInfo.shift}
                   </span>
                 )}
