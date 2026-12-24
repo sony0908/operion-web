@@ -3,16 +3,22 @@ import {
   AlertTriangle,
   Bot,
   CheckCircle2,
+  ExternalLink,
   FolderGit2,
+  Github,
   Lightbulb,
   Loader2,
+  MessageSquarePlus,
+  MessagesSquare,
   Plus,
   RefreshCw,
+  Rocket,
   Send,
   Sparkles,
   StickyNote,
   TrendingUp,
   Wrench,
+  X,
 } from 'lucide-react';
 import type {
   GitHubRepoSummary,
@@ -25,6 +31,7 @@ import type {
 } from '../types';
 
 const REPO_READS_STORAGE_KEY = 'operion-repo-reads-v1';
+const ANTIGRAVITY_BASE_URL = 'https://antigravity.google/';
 
 interface ProjectsControlViewProps {
   projects: Project[];
@@ -84,9 +91,52 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskPriority, setNewTaskPriority] = useState<TaskPriority>('medium');
 
+  // Modal para implementar mejora en Antigravity (conversación existente o nueva con link del repo)
+  const [antigravityTarget, setAntigravityTarget] = useState<ImprovementComment | null>(null);
+
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
+  const activeRepoRef = activeProject
+    ? activeProject.repo_ref || `sony0908/${activeProject.slug}`
+    : '';
+  const activeRepoUrl = activeRepoRef ? `https://github.com/${activeRepoRef}` : '';
   const repoReadResult = activeProject ? repoReadByProject[activeProject.id] || null : null;
   const improvements: ImprovementComment[] = repoReadResult?.improvements || [];
+
+  const buildAntigravityPrompt = (imp: ImprovementComment, mode: 'existing' | 'new') => {
+    const projectName = activeProject?.name || 'este proyecto';
+    if (mode === 'new') {
+      return `Trabajemos en este repositorio: ${activeRepoUrl}
+
+Quiero implementar la siguiente mejora en ${projectName}:
+- Categoría: ${imp.category}
+- Mejora: ${imp.title}
+- Detalle: ${imp.comment}
+
+Por favor revisa el repositorio y aplica esta mejora.`;
+    }
+
+    return `Implementa la siguiente mejora en ${projectName}:
+- Categoría: ${imp.category}
+- Mejora: ${imp.title}
+- Detalle: ${imp.comment}`;
+  };
+
+  const handleLaunchAntigravity = async (mode: 'existing' | 'new') => {
+    if (!antigravityTarget) return;
+    const promptText = buildAntigravityPrompt(antigravityTarget, mode);
+    try {
+      await navigator.clipboard.writeText(promptText);
+      onNotify(
+        mode === 'new'
+          ? 'Mejora + link del repositorio copiados. Crea una conversación nueva en Antigravity y pega.'
+          : 'Mejora copiada. Elige tu conversación en Antigravity y pega.'
+      );
+    } catch {
+      onNotify('Abriendo Antigravity... (copia manualmente el texto si el navegador bloqueó el portapapeles).');
+    }
+    window.open(ANTIGRAVITY_BASE_URL, '_blank', 'noopener,noreferrer');
+    setAntigravityTarget(null);
+  };
 
   useEffect(() => {
     try {
@@ -406,10 +456,17 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
           <span className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#8997a6]">
             PROYECTO ACTIVO ({projects.length})
           </span>
-          {activeProject && (
-            <span className="text-[11px] font-semibold text-[#078e85] bg-[#e6f8f4] px-2.5 py-0.5 rounded-full">
-              {activeProject.repo_ref || `sony0908/${activeProject.slug}`}
-            </span>
+          {activeProject && activeRepoUrl && (
+            <a
+              href={activeRepoUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#078e85] bg-[#e6f8f4] hover:bg-[#d2f3eb] px-3 py-1 rounded-full no-underline transition"
+            >
+              <Github className="w-3.5 h-3.5" />
+              <span>{activeRepoRef}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
           )}
         </div>
 
@@ -524,15 +581,26 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCreateTask(imp.title, imp.impact === 'high' ? 'high' : 'medium')
-                      }
-                      className="rounded-lg border border-[#b9e7e0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#078e85] hover:bg-[#e3f7f3] cursor-pointer"
-                    >
-                      + Pasar a tarea
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAntigravityTarget(imp)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#13b8a6] hover:bg-[#078e85] px-2.5 py-1 text-[11px] font-bold text-white transition cursor-pointer"
+                      >
+                        <Rocket className="w-3 h-3" />
+                        Implementar en Antigravity
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCreateTask(imp.title, imp.impact === 'high' ? 'high' : 'medium')
+                        }
+                        className="rounded-lg border border-[#b9e7e0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#078e85] hover:bg-[#e3f7f3] cursor-pointer"
+                      >
+                        + Pasar a tarea
+                      </button>
+                    </div>
                   </div>
 
                   <h3 className="text-sm font-bold text-[#172334] m-0">{imp.title}</h3>
@@ -792,6 +860,83 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Modal para elegir conversación existente o crear una nueva en Antigravity */}
+      {antigravityTarget && (
+        <div
+          onClick={() => setAntigravityTarget(null)}
+          className="fixed inset-0 z-50 bg-[#101d2d]/55 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-[500px] rounded-t-[20px] sm:rounded-[18px] bg-white border-t sm:border border-[#e7ecf1] p-5 sm:p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#078e85] m-0">
+                  IMPLEMENTAR EN ANTIGRAVITY
+                </p>
+                <h2 className="text-lg font-bold text-[#172334] mt-1 m-0">
+                  {antigravityTarget.title}
+                </h2>
+                <p className="text-xs text-[#6f7f90] mt-1 m-0">
+                  Elige cómo abrir Antigravity. Copiaremos el texto listo para pegar.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAntigravityTarget(null)}
+                aria-label="Cerrar"
+                className="w-8 h-8 rounded-full bg-[#f1f4f6] text-[#657484] hover:bg-[#e5eaee] grid place-items-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleLaunchAntigravity('existing')}
+                className="w-full text-left rounded-xl border border-[#dce4ea] bg-[#fafcfd] hover:border-[#13b8a6] p-4 flex items-start gap-3 transition cursor-pointer"
+              >
+                <span className="w-9 h-9 rounded-lg bg-[#e6f8f4] text-[#078e85] grid place-items-center shrink-0">
+                  <MessagesSquare className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-[#172334] m-0">
+                    Escoger conversación existente
+                  </p>
+                  <p className="text-xs text-[#6f7f90] mt-0.5 m-0">
+                    Copia la mejora y abre Antigravity para que elijas el chat del proyecto y la pegues.
+                  </p>
+                </div>
+                <ExternalLink className="w-4 h-4 text-[#8997a6] shrink-0 mt-1" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleLaunchAntigravity('new')}
+                className="w-full text-left rounded-xl border border-[#13b8a6] bg-[#f4fdfb] hover:bg-[#e3f7f3] p-4 flex items-start gap-3 transition cursor-pointer"
+              >
+                <span className="w-9 h-9 rounded-lg bg-[#13b8a6] text-white grid place-items-center shrink-0">
+                  <MessageSquarePlus className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-[#172334] m-0">
+                    Crear nueva conversación (+ link del repositorio)
+                  </p>
+                  <p className="text-xs text-[#607083] mt-0.5 m-0">
+                    Copia la mejora junto al enlace{' '}
+                    <strong className="text-[#078e85] break-all">{activeRepoUrl}</strong> y abre Antigravity para empezar un chat nuevo.
+                  </p>
+                </div>
+                <ExternalLink className="w-4 h-4 text-[#078e85] shrink-0 mt-1" />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );
