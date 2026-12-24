@@ -1134,9 +1134,17 @@ function formatRelativeDays(dateIso: string): string {
 export async function searchAITrends(options?: {
   category?: AITrendCategory;
   query?: string;
-}): Promise<{ items: AITrendItem[]; liveSourcesCount: number; searchedAt: string }> {
+  page?: number;
+}): Promise<{
+  items: AITrendItem[];
+  liveSourcesCount: number;
+  searchedAt: string;
+  page: number;
+  hasMore: boolean;
+}> {
   const category = options?.category || 'all';
   const rawQuery = (options?.query || '').trim();
+  const page = Math.max(1, Math.min(10, Number(options?.page) || 1));
 
   const ghHeaders: Record<string, string> = {
     'User-Agent': 'OPERION-App-v2',
@@ -1161,13 +1169,13 @@ export async function searchAITrends(options?: {
         : `topic:ai created:>${risingSince} stars:>30`;
 
       const res = await fetch(
-        `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=6`,
+        `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=8&page=${page}`,
         { signal: AbortSignal.timeout(6500), headers: ghHeaders }
       );
       if (res.ok) {
         const data = await res.json();
         const repos = Array.isArray(data.items) ? data.items : [];
-        for (const r of repos.slice(0, 5)) {
+        for (const r of repos.slice(0, 6)) {
           const stars = r.stargazers_count || 0;
           const topicsList = Array.isArray(r.topics) ? r.topics.slice(0, 4).join(', ') : '';
           items.push({
@@ -1205,13 +1213,13 @@ export async function searchAITrends(options?: {
         : `topic:llm pushed:>${activeSince} stars:>300`;
 
       const res = await fetch(
-        `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=6`,
+        `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=8&page=${page}`,
         { signal: AbortSignal.timeout(6500), headers: ghHeaders }
       );
       if (res.ok) {
         const data = await res.json();
         const repos = Array.isArray(data.items) ? data.items : [];
-        for (const r of repos.slice(0, 5)) {
+        for (const r of repos.slice(0, 6)) {
           const stars = r.stargazers_count || 0;
           const topicsList = Array.isArray(r.topics) ? r.topics.slice(0, 4).join(', ') : '';
           items.push({
@@ -1247,7 +1255,7 @@ export async function searchAITrends(options?: {
       const hnQuery = rawQuery || 'AI OR LLM';
       const numericFilters = `created_at_i>${thirtyDaysAgoUnix},points>50`;
       const hnRes = await fetch(
-        `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(hnQuery)}&tags=story&numericFilters=${encodeURIComponent(numericFilters)}&hitsPerPage=8`,
+        `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(hnQuery)}&tags=story&numericFilters=${encodeURIComponent(numericFilters)}&hitsPerPage=10&page=${page - 1}`,
         { signal: AbortSignal.timeout(6000) }
       );
       if (hnRes.ok) {
@@ -1257,7 +1265,7 @@ export async function searchAITrends(options?: {
           .filter((h: any) => Boolean(h.title))
           .sort((a: any, b: any) => (b.points || 0) - (a.points || 0));
 
-        for (const h of sortedHits.slice(0, 5)) {
+        for (const h of sortedHits.slice(0, 6)) {
           const points = h.points || 0;
           const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
           items.push({
@@ -1288,9 +1296,9 @@ export async function searchAITrends(options?: {
     }
   }
 
-  // Si hay GEMINI_API_KEY y una búsqueda libre del usuario, enriquecer con una ficha directa en español
+  // Si hay GEMINI_API_KEY y una búsqueda libre del usuario, enriquecer en página 1 con una ficha directa en español
   const ai = getGeminiClient();
-  if (ai && rawQuery) {
+  if (ai && rawQuery && page === 1) {
     try {
       const prompt = `El usuario busca aprender sobre esta tendencia o herramienta de IA: "${rawQuery}".
 Devuelve ÚNICAMENTE JSON válido en español:
@@ -1337,6 +1345,8 @@ Devuelve ÚNICAMENTE JSON válido en español:
     items: uniqueById,
     liveSourcesCount: uniqueById.length,
     searchedAt: new Date().toISOString(),
+    page,
+    hasMore: uniqueById.length > 0 && page < 10,
   };
 }
 

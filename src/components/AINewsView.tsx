@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -14,11 +14,13 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import type { AITrendCategory, AITrendItem, QuizSession, StudyBundle } from '../types';
 
 const SAVED_TRENDS_STORAGE_KEY = 'operion-saved-trends-v1';
+const DISMISSED_TRENDS_STORAGE_KEY = 'operion-dismissed-trends-v1';
 
 interface AINewsViewProps {
   masteryByTrend: Record<string, number>;
@@ -35,12 +37,26 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [trends, setTrends] = useState<AITrendItem[]>([]);
   const [loadingTrends, setLoadingTrends] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
   const [searchStage, setSearchStage] = useState('');
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   // Tarjetas guardadas para investigar después (persistidas en localStorage)
   const [savedTrends, setSavedTrends] = useState<AITrendItem[]>(() => {
     try {
       const raw = localStorage.getItem(SAVED_TRENDS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Tarjetas descartadas con "X" (persistidas en localStorage para no volver a mostrarlas)
+  const [dismissedIds, setDismissedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(DISMISSED_TRENDS_STORAGE_KEY);
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -69,6 +85,14 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
     }
   }, [savedTrends]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(DISMISSED_TRENDS_STORAGE_KEY, JSON.stringify(dismissedIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [dismissedIds]);
+
   const isTrendSaved = (id: string) => savedTrends.some((t) => t.id === id);
 
   const handleToggleSave = (trend: AITrendItem, e?: React.MouseEvent) => {
@@ -79,8 +103,18 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
       onNotify('Tarjeta quitada de Guardadas.');
     } else {
       setSavedTrends((prev) => [trend, ...prev]);
-      onNotify('Tarjeta guardada para investigar después.');
+      onNotify('Tarjeta movida a Guardadas.');
     }
+  };
+
+  const handleDismissTrend = (trend: AITrendItem, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setDismissedIds((prev) => (prev.includes(trend.id) ? prev : [...prev, trend.id]));
+    setTrends((prev) => prev.filter((t) => t.id !== trend.id));
+    if (selectedTrend?.id === trend.id) {
+      setSelectedTrend(null);
+    }
+    onNotify('Tarjeta descartada de novedades.');
   };
 
   const fetchSpanishSummary = async (trend: AITrendItem) => {
@@ -103,40 +137,71 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
     }
   };
 
-  const runTrendSearch = async (cat: AITrendCategory = category, query: string = searchQuery) => {
-    if (cat === 'saved') {
-      return;
-    }
-
-    setLoadingTrends(true);
-    setSearchStage('Buscando repositorios emergentes y más votados de IA en GitHub...');
-    const timer = setTimeout(() => {
-      setSearchStage('Filtrando tendencias reales de los últimos 30 días en Hacker News (>50 votos)...');
-    }, 800);
-
-    try {
-      const res = await fetch('/api/v1/ai-trends/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category: cat, query: query.trim() }),
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        const items: AITrendItem[] = data.data.items || [];
-        setTrends(items);
-      } else {
-        onNotify(data.error || 'No se pudieron cargar las tendencias de IA.');
+  const runTrendSearch = useCallback(
+    async (
+      cat: AITrendCategory = category,
+      query: string = searchQuery,
+      targetPage = 1,
+      append = false
+    ) => {
+      if (cat === 'saved') {
+        return;
       }
-    } catch {
-      onNotify('Error de red al buscar tendencias de IA.');
-    } finally {
-      clearTimeout(timer);
-      setLoadingTrends(false);
-    }
-  };
+
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoadingTrends(true);
+        setPage(1);
+        setHasMore(true);
+        setSearchStage('Buscando repositorios emergentes y más votados de IA en GitHub...');
+      }
+
+      const timer = append
+        ? null
+        : setTimeout(() => {
+            setSearchStage(
+              'Filtrando tendencias reales de los últimos 30 días en Hacker News (>50 votos)...'
+            );
+          }, 800);
+
+      try {
+        const res = await fetch('/api/v1/ai-trends/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: cat, query: query.trim(), page: targetPage }),
+        });
+        const data = await res.json();
+        if (data.success && data.data) {
+          const incoming: AITrendItem[] = data.data.items || [];
+          setPage(targetPage);
+          setHasMore(Boolean(data.data.hasMore) && incoming.length > 0);
+          if (append) {
+            setTrends((prev) => {
+              const seen = new Set(prev.map((i) => i.id));
+              const fresh = incoming.filter((i) => !seen.has(i.id));
+              return [...prev, ...fresh];
+            });
+          } else {
+            setTrends(incoming);
+          }
+        } else {
+          if (!append) onNotify(data.error || 'No se pudieron cargar las tendencias de IA.');
+          setHasMore(false);
+        }
+      } catch {
+        if (!append) onNotify('Error de red al buscar tendencias de IA.');
+      } finally {
+        if (timer) clearTimeout(timer);
+        setLoadingTrends(false);
+        setLoadingMore(false);
+      }
+    },
+    [category, searchQuery, onNotify]
+  );
 
   useEffect(() => {
-    runTrendSearch('all', '');
+    runTrendSearch('all', '', 1, false);
   }, []);
 
   const handleSelectTrend = (trend: AITrendItem) => {
@@ -241,7 +306,31 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
     }
   };
 
-  const displayedTrends = category === 'saved' ? savedTrends : trends;
+  const displayedTrends =
+    category === 'saved'
+      ? savedTrends
+      : trends.filter((t) => !isTrendSaved(t.id) && !dismissedIds.includes(t.id));
+
+  // Scroll infinito: al bajar por novedades, cargar automáticamente la siguiente página
+  useEffect(() => {
+    if (category === 'saved' || selectedTrend || !hasMore || loadingTrends || loadingMore) {
+      return;
+    }
+    const target = loadMoreRef.current;
+    if (!target) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          runTrendSearch(category, searchQuery, page + 1, true);
+        }
+      },
+      { rootMargin: '260px' }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [category, selectedTrend, hasMore, loadingTrends, loadingMore, page, searchQuery, runTrendSearch]);
+
   const answeredCount = quiz ? Object.keys(answers).length : 0;
   const currentMastery = selectedTrend ? masteryByTrend[selectedTrend.id] ?? 0 : 0;
 
@@ -738,23 +827,37 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleSave(item, e)}
-                      aria-label={saved ? 'Quitar de guardadas' : 'Guardar tarjeta'}
-                      title={saved ? 'Guardada' : 'Guardar para investigar'}
-                      className={`w-8 h-8 rounded-lg grid place-items-center shrink-0 border transition cursor-pointer ${
-                        saved
-                          ? 'bg-[#13b8a6] text-white border-[#13b8a6]'
-                          : 'bg-[#f6f8fa] text-[#607083] border-[#e7ecf1] hover:border-[#13b8a6]'
-                      }`}
-                    >
-                      {saved ? (
-                        <BookmarkCheck className="w-4 h-4" />
-                      ) : (
-                        <Bookmark className="w-4 h-4" />
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => handleToggleSave(item, e)}
+                        aria-label={saved ? 'Quitar de guardadas' : 'Guardar tarjeta'}
+                        title={saved ? 'Guardada' : 'Guardar para investigar'}
+                        className={`w-8 h-8 rounded-lg grid place-items-center border transition cursor-pointer ${
+                          saved
+                            ? 'bg-[#13b8a6] text-white border-[#13b8a6]'
+                            : 'bg-[#f6f8fa] text-[#607083] border-[#e7ecf1] hover:border-[#13b8a6]'
+                        }`}
+                      >
+                        {saved ? (
+                          <BookmarkCheck className="w-4 h-4" />
+                        ) : (
+                          <Bookmark className="w-4 h-4" />
+                        )}
+                      </button>
+
+                      {category !== 'saved' && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleDismissTrend(item, e)}
+                          aria-label="Descartar tarjeta"
+                          title="No me interesa (sacar de novedades)"
+                          className="w-8 h-8 rounded-lg grid place-items-center border bg-[#f6f8fa] text-[#8997a6] border-[#e7ecf1] hover:border-[#e57373] hover:text-[#d94848] hover:bg-[#fff5f5] transition cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   </div>
 
                   <h2 className="text-sm font-bold text-[#172334] leading-snug m-0">
@@ -783,6 +886,26 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Centinela de scroll infinito + loader para cargar más novedades al bajar */}
+      {category !== 'saved' && !loadingTrends && (hasMore || loadingMore) && (
+        <div ref={loadMoreRef} className="py-4 flex flex-col items-center justify-center gap-2">
+          {loadingMore ? (
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#f4fdfb] border border-[#b9e7e0] px-4 py-2 text-xs font-bold text-[#078e85]">
+              <Loader2 className="w-4 h-4 operion-spinner" />
+              Cargando más novedades...
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => runTrendSearch(category, searchQuery, page + 1, true)}
+              className="inline-flex items-center gap-2 rounded-full border border-[#dce4ea] bg-white hover:border-[#13b8a6] px-4 py-2 text-xs font-bold text-[#172334] transition cursor-pointer"
+            >
+              Cargar más novedades
+            </button>
+          )}
         </div>
       )}
     </section>

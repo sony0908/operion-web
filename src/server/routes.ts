@@ -393,8 +393,8 @@ apiRouter.get('/integrations/github/repos', async (_req: Request, res: Response)
 
 apiRouter.post('/ai-trends/search', async (req: Request, res: Response) => {
   try {
-    const { category, query } = req.body || {};
-    const result = await searchAITrends({ category, query });
+    const { category, query, page } = req.body || {};
+    const result = await searchAITrends({ category, query, page });
     res.json({ success: true, data: result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
