@@ -13,6 +13,7 @@ import type {
   AILearningProfile,
   GeneratedSkillDraft,
   GitHubRepoSummary,
+  ImprovementComment,
   LearningArea,
   Project,
   ProjectCompactContext,
@@ -92,6 +93,99 @@ export async function readRepositoryDeep(
   const inferredStack = inferStackFromSnapshot(snapshot, project.name);
   const ai = getGeminiClient();
 
+function buildStructuralImprovements(
+  project: Project,
+  snapshot: RepoSnapshot | null,
+  inferredStack: string[]
+): ImprovementComment[] {
+  const paths = snapshot?.treePaths || [];
+  const lowerPaths = paths.map((p) => p.toLowerCase());
+  const list: ImprovementComment[] = [];
+
+  const hasReadme = lowerPaths.some((p) => p === 'readme.md' || p.endsWith('/readme.md'));
+  const hasTests = lowerPaths.some((p) => /\.(test|spec)\.(ts|tsx|js|jsx|py)$/.test(p) || p.includes('__tests__'));
+  const hasVercel = lowerPaths.some((p) => p === 'vercel.json' || p === 'firebase.json');
+  const hasEnvExample = lowerPaths.some((p) => p.endsWith('.env.example'));
+  const is3D = inferredStack.includes('Three.js') || /3d|world|zombie|pabell/i.test(project.name);
+
+  if (!hasReadme) {
+    list.push({
+      id: `${project.id}-imp-readme`,
+      category: 'Documentación',
+      title: 'Agregar guía rápida de instalación y arquitectura',
+      comment: `El repositorio ${project.name} no tiene un README.md en la raíz. Añadir pasos de ejecución y estructura facilita retomar el proyecto más rápido.`,
+      impact: 'medium',
+      source: 'repo_scan',
+    });
+  }
+
+  if (!hasTests) {
+    list.push({
+      id: `${project.id}-imp-tests`,
+      category: 'Calidad',
+      title: 'Agregar pruebas básicas en los flujos críticos',
+      comment: `No se detectaron archivos de pruebas (*.test.* / *.spec.*) en ${project.name}. Cubrir la lógica principal evita romper funciones al iterar.`,
+      impact: 'high',
+      source: 'repo_scan',
+    });
+  }
+
+  if (is3D) {
+    list.push({
+      id: `${project.id}-imp-3d`,
+      category: 'Rendimiento',
+      title: 'Optimizar FPS, carga de assets y controles táctiles',
+      comment: `Para ${project.name}, conviene revisar compresión de texturas/modelos, límite de pixelRatio en móviles y respuesta fluida de cámara/controles.`,
+      impact: 'high',
+      source: 'repo_scan',
+    });
+  } else if (inferredStack.includes('React') || inferredStack.includes('HTML/CSS')) {
+    list.push({
+      id: `${project.id}-imp-mobile`,
+      category: 'UI / Móvil',
+      title: 'Pulir vista móvil y estados de carga',
+      comment: `Revisar que los componentes principales de ${project.name} se adapten a pantallas pequeñas sin desborde horizontal y muestren loaders claros al esperar datos.`,
+      impact: 'high',
+      source: 'repo_scan',
+    });
+  }
+
+  if (!hasVercel && (inferredStack.includes('Vite') || inferredStack.includes('Express'))) {
+    list.push({
+      id: `${project.id}-imp-deploy`,
+      category: 'Despliegue',
+      title: 'Estandarizar configuración de producción',
+      comment: `Definir configuración explícita de rutas SPA/API (por ejemplo vercel.json o firebase.json) evita errores 404 al desplegar ${project.name}.`,
+      impact: 'medium',
+      source: 'repo_scan',
+    });
+  }
+
+  if (!hasEnvExample && (inferredStack.includes('Supabase') || inferredStack.includes('Gemini API') || inferredStack.includes('Express'))) {
+    list.push({
+      id: `${project.id}-imp-env`,
+      category: 'Configuración',
+      title: 'Documentar variables de entorno en .env.example',
+      comment: `Listar las claves requeridas en .env.example acelera configurar ${project.name} en nuevos entornos o despliegues.`,
+      impact: 'medium',
+      source: 'repo_scan',
+    });
+  }
+
+  if (list.length < 3) {
+    list.push({
+      id: `${project.id}-imp-modular`,
+      category: 'Arquitectura',
+      title: 'Modularizar lógica de negocio y estado',
+      comment: `Separar utilidades y llamadas externas en módulos pequeños dentro de ${project.name} mejora el mantenimiento y reduce el consumo de tokens al pedir cambios a la IA.`,
+      impact: 'medium',
+      source: 'repo_scan',
+    });
+  }
+
+  return list.slice(0, 4);
+}
+
   if (ai) {
     try {
       const payload = snapshot
@@ -109,8 +203,10 @@ export async function readRepositoryDeep(
   },
   "observed": [{"item": "...", "details": "...", "evidencePath": "..."}],
   "risks": [{"item": "...", "severity": "critical|high|medium", "description": "...", "recommendation": "..."}],
+  "improvements": [{"category": "UI / Móvil|Arquitectura|Rendimiento|Despliegue|Calidad", "title": "...", "comment": "comentario concreto de mejora accionable", "impact": "high|medium|low"}],
   "suggestedTasks": [{"title": "...", "priority": "critical|high|medium|low", "reason": "..."}]
 }
+Incluye SIEMPRE al menos 3 comentarios concretos en "improvements".
 
 PROYECTO: ${project.name} (${project.purpose})
 DATOS DEL REPOSITORIO:
@@ -132,6 +228,17 @@ ${payload}`;
           lastRepoReadAt: new Date().toISOString(),
         };
 
+        const aiImprovements: ImprovementComment[] = Array.isArray(parsed.improvements) && parsed.improvements.length > 0
+          ? parsed.improvements.map((imp: any, i: number) => ({
+              id: `${project.id}-ai-imp-${i}`,
+              category: imp.category || 'Mejora',
+              title: imp.title || 'Oportunidad de mejora',
+              comment: imp.comment || imp.rationale || '',
+              impact: imp.impact === 'high' || imp.impact === 'low' ? imp.impact : 'medium',
+              source: 'ai' as const,
+            }))
+          : buildStructuralImprovements(project, snapshot, inferredStack);
+
         db.logActivity(CURRENT_USER_ID, project.id, 'REPO_DEEP_READ_COMPLETED', {
           repoRef,
           filesInspected: snapshot?.filesContent.length || 0,
@@ -146,6 +253,7 @@ ${payload}`;
           summary: parsed.summary || `Repositorio ${repoRef} leído y resumido en contexto compacto.`,
           observed: parsed.observed || [],
           risks: parsed.risks || [],
+          improvements: aiImprovements,
           suggestedTasks: parsed.suggestedTasks || [],
           readAt: new Date().toISOString(),
         };
@@ -184,6 +292,8 @@ ${payload}`;
     });
   }
 
+  const improvements = buildStructuralImprovements(project, snapshot, inferredStack);
+
   db.logActivity(CURRENT_USER_ID, project.id, 'REPO_DEEP_READ_COMPLETED', {
     repoRef,
     filesInspected: filesInspected.length,
@@ -208,6 +318,7 @@ ${payload}`;
         recommendation: 'Ejecutar verificación de endpoints /api/health tras cada despliegue.',
       },
     ],
+    improvements,
     suggestedTasks: [
       {
         title: `Revisar módulos principales de ${project.name}`,

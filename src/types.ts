@@ -119,6 +119,15 @@ export interface SuggestedTask {
   reason: string;
 }
 
+export interface ImprovementComment {
+  id: string;
+  category: string;
+  title: string;
+  comment: string;
+  impact: 'high' | 'medium' | 'low';
+  source?: 'repo_scan' | 'ai' | 'user';
+}
+
 export interface RepoReadResult {
   repoRef: string;
   branch: string;
@@ -128,6 +137,7 @@ export interface RepoReadResult {
   summary: string;
   observed: AnalysisFinding[];
   risks: RiskFinding[];
+  improvements: ImprovementComment[];
   suggestedTasks: SuggestedTask[];
   readAt: string;
 }

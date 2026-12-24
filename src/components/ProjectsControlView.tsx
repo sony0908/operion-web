@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -11,16 +11,20 @@ import {
   Send,
   Sparkles,
   StickyNote,
+  TrendingUp,
   Wrench,
 } from 'lucide-react';
 import type {
   GitHubRepoSummary,
+  ImprovementComment,
   Project,
   ProjectNote,
   RepoReadResult,
   Task,
   TaskPriority,
 } from '../types';
+
+const REPO_READS_STORAGE_KEY = 'operion-repo-reads-v1';
 
 interface ProjectsControlViewProps {
   projects: Project[];
@@ -45,18 +49,30 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
   onNoteRecorded,
   onNotify,
 }) => {
-  const [subTab, setSubTab] = useState<'dialog' | 'context' | 'tasks'>('dialog');
+  const [subTab, setSubTab] = useState<'improvements' | 'dialog' | 'context' | 'tasks'>('improvements');
   const [noteType, setNoteType] = useState<'idea' | 'fix' | 'note'>('idea');
   const [noteContent, setNoteContent] = useState('');
   const [readRepoOnNote, setReadRepoOnNote] = useState(false);
 
   const [notes, setNotes] = useState<ProjectNote[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [repoReadResult, setRepoReadResult] = useState<RepoReadResult | null>(null);
+
+  // Persistencia por proyecto para que ningún proyecto pierda sus comentarios de mejora
+  const [repoReadByProject, setRepoReadByProject] = useState<Record<string, RepoReadResult>>(() => {
+    try {
+      const saved = localStorage.getItem(REPO_READS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [sendingNote, setSendingNote] = useState(false);
   const [readingRepo, setReadingRepo] = useState(false);
+  const [scanningAll, setScanningAll] = useState(false);
+  const [scanAllProgress, setScanAllProgress] = useState({ current: 0, total: 0 });
+  const autoFetchedRef = useRef<Set<string>>(new Set());
 
   // Nuevo proyecto modal inline
   const [showNewProject, setShowNewProject] = useState(false);
@@ -69,7 +85,47 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
   const [newTaskPriority, setNewTaskPriority] = useState<TaskPriority>('medium');
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
+  const repoReadResult = activeProject ? repoReadByProject[activeProject.id] || null : null;
+  const improvements: ImprovementComment[] = repoReadResult?.improvements || [];
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(REPO_READS_STORAGE_KEY, JSON.stringify(repoReadByProject));
+    } catch {
+      // ignore storage errors
+    }
+  }, [repoReadByProject]);
+
+  const fetchRepoDiagnosis = async (project: Project, silent = false): Promise<RepoReadResult | null> => {
+    const repoRef = project.repo_ref || `sony0908/${project.slug}`;
+    try {
+      const res = await fetch(`/api/v1/projects/${project.id}/read-repo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repo_ref: repoRef,
+          project_name: project.name,
+          project_purpose: project.purpose,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        const result: RepoReadResult = data.data;
+        setRepoReadByProject((prev) => ({ ...prev, [project.id]: result }));
+        onUpdateProjectContext(project.id, result);
+        if (!silent) {
+          onNotify(`Repositorio ${result.repoRef} analizado con ${result.improvements?.length || 0} comentarios de mejora.`);
+        }
+        return result;
+      }
+      if (!silent) onNotify(data.error || 'No se pudo leer el repositorio.');
+    } catch {
+      if (!silent) onNotify('Error de red al leer el repositorio.');
+    }
+    return null;
+  };
+
+  // Cargar notas, tareas y generar comentarios de mejora automáticamente si este proyecto aún no tiene
   useEffect(() => {
     if (!activeProject) return;
     let cancelled = false;
@@ -91,7 +147,16 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
     };
 
     loadProjectData();
-    setRepoReadResult(null);
+
+    const cached = repoReadByProject[activeProject.id];
+    const hasImprovements = cached && Array.isArray(cached.improvements) && cached.improvements.length > 0;
+    if (!hasImprovements && !autoFetchedRef.current.has(activeProject.id)) {
+      autoFetchedRef.current.add(activeProject.id);
+      setReadingRepo(true);
+      fetchRepoDiagnosis(activeProject, true).finally(() => {
+        if (!cancelled) setReadingRepo(false);
+      });
+    }
 
     return () => {
       cancelled = true;
@@ -102,30 +167,31 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
     if (!activeProject) return;
     setReadingRepo(true);
     try {
-      const repoRef = activeProject.repo_ref || `sony0908/${activeProject.slug}`;
-      const res = await fetch(`/api/v1/projects/${activeProject.id}/read-repo`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          repo_ref: repoRef,
-          project_name: activeProject.name,
-          project_purpose: activeProject.purpose,
-        }),
-      });
-      const data = await res.json();
-      if (data.success && data.data) {
-        setRepoReadResult(data.data);
-        onUpdateProjectContext(activeProject.id, data.data);
-        setSubTab('context');
-        onNotify(`Repositorio ${data.data.repoRef} leído y resumido en JSON compacto.`);
-      } else {
-        onNotify(data.error || 'No se pudo leer el repositorio.');
-      }
-    } catch {
-      onNotify('Error de red al leer el repositorio.');
+      await fetchRepoDiagnosis(activeProject, false);
     } finally {
       setReadingRepo(false);
     }
+  };
+
+  const handleAnalyzeAllProjects = async () => {
+    if (projects.length === 0 || scanningAll) return;
+    const missing = projects.filter((p) => {
+      const cached = repoReadByProject[p.id];
+      return !cached || !Array.isArray(cached.improvements) || cached.improvements.length === 0;
+    });
+    const targets = missing.length > 0 ? missing : projects;
+    setScanningAll(true);
+    setScanAllProgress({ current: 0, total: targets.length });
+
+    let done = 0;
+    for (const proj of targets) {
+      await fetchRepoDiagnosis(proj, true);
+      done += 1;
+      setScanAllProgress({ current: done, total: targets.length });
+    }
+
+    setScanningAll(false);
+    onNotify(`Comentarios de mejora actualizados para ${targets.length} proyectos.`);
   };
 
   const handleSendNote = async (e: React.FormEvent) => {
@@ -152,6 +218,7 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
         setNotes((prev) => [data.data, ...prev]);
         setNoteContent('');
         setReadRepoOnNote(false);
+        setSubTab('dialog');
         onNoteRecorded();
         onNotify('Consulta respondida por el Asesor IA.');
       }
@@ -209,41 +276,69 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
     setShowNewProject(false);
   };
 
+  const impactStyles: Record<'high' | 'medium' | 'low', string> = {
+    high: 'bg-[#fff2dd] text-[#b45309]',
+    medium: 'bg-[#e6f8f4] text-[#07685f]',
+    low: 'bg-[#f2f5f7] text-[#607083]',
+  };
+
+  const impactLabels: Record<'high' | 'medium' | 'low', string> = {
+    high: 'Impacto alto',
+    medium: 'Impacto medio',
+    low: 'Impacto bajo',
+  };
+
   return (
-    <section className="mx-auto max-w-[1230px] px-5 sm:px-10 py-8 sm:py-10 space-y-6">
+    <section className="mx-auto max-w-[1230px] px-3 sm:px-8 py-5 sm:py-8 space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[10px] font-bold tracking-[1.25px] uppercase text-[#91a0b0] mb-1">
             CENTRO TÉCNICO · OPERION WEB
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#172334] m-0">
+          <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-[#172334] m-0">
             Proyectos y Asesor IA
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={scanningAll || projects.length === 0}
+            onClick={handleAnalyzeAllProjects}
+            className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#b9e7e0] bg-[#f4fdfb] hover:bg-[#e5faf6] disabled:opacity-60 px-3 py-2 text-xs font-bold text-[#078e85] transition cursor-pointer"
+          >
+            {scanningAll ? (
+              <Loader2 className="w-3.5 h-3.5 operion-spinner" />
+            ) : (
+              <TrendingUp className="w-3.5 h-3.5" />
+            )}
+            {scanningAll
+              ? `Analizando ${scanAllProgress.current}/${scanAllProgress.total}...`
+              : 'Mejoras para todos'}
+          </button>
+
           <button
             type="button"
             onClick={() => setShowNewProject((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#dce4ea] bg-white px-3.5 py-2 text-xs font-bold text-[#172334] hover:bg-[#f6f8fa] transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#dce4ea] bg-white px-3 py-2 text-xs font-bold text-[#172334] hover:bg-[#f6f8fa] transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            Nuevo proyecto
+            Nuevo
           </button>
 
           <button
             type="button"
             disabled={!activeProject || readingRepo}
             onClick={handleReadRepository}
-            className="inline-flex items-center gap-2 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-60 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[0_6px_12px_rgba(19,184,166,0.25)] transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-60 px-3.5 py-2 text-xs font-bold text-white shadow-[0_6px_12px_rgba(19,184,166,0.25)] transition cursor-pointer"
           >
             {readingRepo ? (
-              <Loader2 className="w-4 h-4 operion-spinner" />
+              <Loader2 className="w-3.5 h-3.5 operion-spinner" />
             ) : (
-              <FolderGit2 className="w-4 h-4" />
+              <FolderGit2 className="w-3.5 h-3.5" />
             )}
-            {readingRepo ? 'Leyendo repositorio...' : 'Leer repositorio'}
+            {readingRepo ? 'Leyendo...' : 'Leer repo'}
           </button>
         </div>
       </div>
@@ -252,7 +347,7 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
       {showNewProject && (
         <form
           onSubmit={handleAddProjectSubmit}
-          className="rounded-[14px] bg-white border border-[#e7ecf1] p-5 grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+          className="rounded-[14px] bg-white border border-[#e7ecf1] p-4 sm:p-5 grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
         >
           <label className="grid gap-1 text-xs font-bold text-[#607083]">
             Nombre del proyecto
@@ -305,14 +400,14 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
         </form>
       )}
 
-      {/* Selector horizontal de proyectos */}
+      {/* Selector horizontal de proyectos con contador de mejoras */}
       <div className="rounded-[14px] bg-white border border-[#e7ecf1] p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <span className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#8997a6]">
             PROYECTO ACTIVO ({projects.length})
           </span>
           {activeProject && (
-            <span className="text-xs font-semibold text-[#078e85] bg-[#e6f8f4] px-2.5 py-1 rounded-full">
+            <span className="text-[11px] font-semibold text-[#078e85] bg-[#e6f8f4] px-2.5 py-0.5 rounded-full">
               {activeProject.repo_ref || `sony0908/${activeProject.slug}`}
             </span>
           )}
@@ -321,18 +416,28 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
         <div className="flex flex-wrap gap-2">
           {projects.map((p) => {
             const selected = activeProject?.id === p.id;
+            const impCount = repoReadByProject[p.id]?.improvements?.length || 0;
             return (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => onSelectProject(p.id)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer border ${
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer border inline-flex items-center gap-1.5 ${
                   selected
                     ? 'bg-[#101d2d] text-[#55dacd] border-[#101d2d]'
                     : 'bg-[#f6f8fa] text-[#4c5b6e] border-[#e7ecf1] hover:border-[#b9e7e0]'
                 }`}
               >
-                {p.name}
+                <span>{p.name}</span>
+                {impCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      selected ? 'bg-[#1e3a4c] text-[#55dacd]' : 'bg-[#e6f8f4] text-[#078e85]'
+                    }`}
+                  >
+                    {impCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -345,97 +450,20 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
         )}
       </div>
 
-      {/* Formulario de registro técnico + Asesor IA */}
-      {activeProject && (
-        <form
-          onSubmit={handleSendNote}
-          className="rounded-[14px] bg-white border border-[#e7ecf1] p-5 space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#91a0b0] m-0">
-                ASESOR TÉCNICO · CONTEXTO COMPACTO JSON
-              </p>
-              <h2 className="text-lg font-semibold text-[#172334] mt-0.5 m-0">
-                ¿Qué quieres registrar en {activeProject.name}?
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-1.5 bg-[#f2f5f7] p-1 rounded-xl">
-              {[
-                { id: 'idea' as const, label: 'Idea', icon: Lightbulb },
-                { id: 'fix' as const, label: 'Fallo', icon: Wrench },
-                { id: 'note' as const, label: 'Nota', icon: StickyNote },
-              ].map((t) => {
-                const Icon = t.icon;
-                const active = noteType === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setNoteType(t.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                      active ? 'bg-white text-[#078e85] shadow-xs' : 'text-[#6f7f90] hover:text-[#172334]'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <textarea
-            rows={3}
-            value={noteContent}
-            onChange={(e) => setNoteContent(e.target.value)}
-            placeholder={`Escribe tu ${
-              noteType === 'fix' ? 'fallo o bug' : noteType === 'idea' ? 'idea técnica' : 'nota'
-            } para ${activeProject.name}...`}
-            className="w-full rounded-xl border border-[#dce4ea] bg-[#fafcfd] p-3.5 text-sm text-[#172334] outline-[#13b8a6] resize-y"
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#556577] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={readRepoOnNote}
-                onChange={(e) => setReadRepoOnNote(e.target.checked)}
-                className="accent-[#13b8a6] w-4 h-4"
-              />
-              Ordenar a la IA leer el repositorio en GitHub en esta consulta (máximo detalle)
-            </label>
-
-            <button
-              type="submit"
-              disabled={sendingNote || !noteContent.trim()}
-              className="inline-flex items-center gap-2 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-50 px-4 py-2 text-xs sm:text-sm font-bold text-white transition cursor-pointer"
-            >
-              {sendingNote ? (
-                <Loader2 className="w-4 h-4 operion-spinner" />
-              ) : (
-                <Send className="w-4 h-4" />
-              )}
-              {sendingNote ? 'Consultando a la IA...' : 'Consultar Asesor IA'}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Pestañas de resultados */}
-      <div className="rounded-[14px] bg-white border border-[#e7ecf1] p-5">
+      {/* Pestañas de resultados: Comentarios de mejora primero */}
+      <div className="rounded-[14px] bg-white border border-[#e7ecf1] p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-2 border-b border-[#eef1f4] pb-3 mb-4">
           {[
+            { id: 'improvements' as const, label: `Mejoras (${improvements.length})` },
             { id: 'dialog' as const, label: `Diálogo (${notes.length})` },
-            { id: 'context' as const, label: 'Contexto JSON & Diagnóstico' },
+            { id: 'context' as const, label: 'Contexto JSON' },
             { id: 'tasks' as const, label: `Tareas (${tasks.length})` },
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+              className={`rounded-full px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                 subTab === tab.id
                   ? 'bg-[#e3f7f3] text-[#078e85]'
                   : 'bg-[#f2f5f7] text-[#6f7f90] hover:text-[#172334]'
@@ -451,17 +479,71 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
           <div className="flex items-center gap-3 rounded-xl bg-[#f4fdfb] border border-[#b9e7e0] p-4 mb-4">
             <Loader2 className="w-5 h-5 text-[#13b8a6] operion-spinner shrink-0" />
             <div>
-              <p className="text-sm font-bold text-[#078e85] m-0">
-                Inspeccionando árbol y archivos clave en GitHub...
+              <p className="text-xs sm:text-sm font-bold text-[#078e85] m-0">
+                Analizando {activeProject?.name} para generar comentarios de mejora...
               </p>
-              <p className="text-xs text-[#607083] m-0">
-                Generando contexto compacto en JSON y detectando riesgos/tareas.
+              <p className="text-[11px] text-[#607083] m-0">
+                Inspeccionando árbol de archivos, stack y oportunidades de mejora.
               </p>
             </div>
           </div>
         )}
 
-        {/* SUBTAB 1: DIÁLOGO */}
+        {/* SUBTAB 1: COMENTARIOS DE MEJORA */}
+        {subTab === 'improvements' && (
+          <div className="space-y-3">
+            {!readingRepo && improvements.length === 0 ? (
+              <div className="text-center py-8 space-y-3">
+                <p className="text-xs text-[#7e8b9d] m-0">
+                  Aún no hay comentarios de mejora generados para este proyecto.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleReadRepository}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#13b8a6] hover:bg-[#078e85] text-white px-3.5 py-2 text-xs font-bold cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Generar comentarios de mejora
+                </button>
+              </div>
+            ) : (
+              improvements.map((imp) => (
+                <div
+                  key={imp.id}
+                  className="rounded-xl border border-[#e7ecf1] bg-[#fafcfd] p-4 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#101d2d] text-[#55dacd]">
+                        {imp.category}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${impactStyles[imp.impact]}`}
+                      >
+                        {impactLabels[imp.impact]}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCreateTask(imp.title, imp.impact === 'high' ? 'high' : 'medium')
+                      }
+                      className="rounded-lg border border-[#b9e7e0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#078e85] hover:bg-[#e3f7f3] cursor-pointer"
+                    >
+                      + Pasar a tarea
+                    </button>
+                  </div>
+
+                  <h3 className="text-sm font-bold text-[#172334] m-0">{imp.title}</h3>
+                  <p className="text-xs text-[#4b5c6e] m-0 leading-relaxed">{imp.comment}</p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* SUBTAB 2: DIÁLOGO */}
         {subTab === 'dialog' && (
           <div className="space-y-3">
             {loadingNotes ? (
@@ -471,7 +553,7 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
               </div>
             ) : notes.length === 0 ? (
               <p className="text-xs text-[#8997a6] py-6 text-center m-0">
-                Aún no hay notas registradas para este proyecto. Escribe arriba para consultar al Asesor IA.
+                Aún no hay notas registradas para este proyecto. Escribe abajo para consultar al Asesor IA.
               </p>
             ) : (
               notes.map((n) => (
@@ -502,7 +584,7 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
           </div>
         )}
 
-        {/* SUBTAB 2: CONTEXTO COMPACTO JSON & DIAGNÓSTICO */}
+        {/* SUBTAB 3: CONTEXTO COMPACTO JSON & RIESGOS */}
         {subTab === 'context' && (
           <div className="space-y-4">
             {!repoReadResult && !activeProject?.compact_context ? (
@@ -563,38 +645,12 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
                     ))}
                   </div>
                 )}
-
-                {repoReadResult && repoReadResult.suggestedTasks.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6] m-0">
-                      TAREAS SUGERIDAS POR LA IA
-                    </p>
-                    {repoReadResult.suggestedTasks.map((st, idx) => (
-                      <div
-                        key={idx}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e7ecf1] p-3 bg-[#fafcfd]"
-                      >
-                        <div>
-                          <p className="text-xs font-bold text-[#172334] m-0">{st.title}</p>
-                          <p className="text-[11px] text-[#6f7f90] m-0">{st.reason}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCreateTask(st.title, st.priority)}
-                          className="rounded-lg border border-[#b9e7e0] bg-[#f4fdfb] px-2.5 py-1 text-[11px] font-bold text-[#078e85] hover:bg-[#e3f7f3] cursor-pointer"
-                        >
-                          + Agregar a tareas
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </>
             )}
           </div>
         )}
 
-        {/* SUBTAB 3: TAREAS */}
+        {/* SUBTAB 4: TAREAS */}
         {subTab === 'tasks' && (
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
@@ -602,7 +658,7 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
                 value={newTaskTitle}
                 onChange={(e) => setNewTaskTitle(e.target.value)}
                 placeholder="Nueva tarea técnica del proyecto..."
-                className="flex-1 min-w-[200px] min-h-[38px] rounded-lg border border-[#dce4ea] px-3 text-xs font-medium text-[#172334] outline-[#13b8a6]"
+                className="flex-1 min-w-[180px] min-h-[38px] rounded-lg border border-[#dce4ea] px-3 text-xs font-medium text-[#172334] outline-[#13b8a6]"
               />
               <select
                 value={newTaskPriority}
@@ -634,7 +690,7 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleToggleTask(t)}
-                      className="flex items-center gap-2.5 text-left cursor-pointer"
+                      className="flex items-center gap-2.5 text-left cursor-pointer bg-transparent border-0 p-0"
                     >
                       <CheckCircle2
                         className={`w-4 h-4 shrink-0 ${
@@ -659,6 +715,84 @@ export const ProjectsControlView: React.FC<ProjectsControlViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Formulario de registro técnico + Asesor IA */}
+      {activeProject && (
+        <form
+          onSubmit={handleSendNote}
+          className="rounded-[14px] bg-white border border-[#e7ecf1] p-4 sm:p-5 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#91a0b0] m-0">
+                ASESOR TÉCNICO · CONTEXTO COMPACTO JSON
+              </p>
+              <h2 className="text-base sm:text-lg font-semibold text-[#172334] mt-0.5 m-0">
+                Registrar en {activeProject.name}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-1 bg-[#f2f5f7] p-1 rounded-xl">
+              {[
+                { id: 'idea' as const, label: 'Idea', icon: Lightbulb },
+                { id: 'fix' as const, label: 'Fallo', icon: Wrench },
+                { id: 'note' as const, label: 'Nota', icon: StickyNote },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = noteType === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setNoteType(t.id)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      active ? 'bg-white text-[#078e85] shadow-xs' : 'text-[#6f7f90] hover:text-[#172334]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <textarea
+            rows={3}
+            value={noteContent}
+            onChange={(e) => setNoteContent(e.target.value)}
+            placeholder={`Escribe tu ${
+              noteType === 'fix' ? 'fallo o bug' : noteType === 'idea' ? 'idea técnica' : 'nota'
+            } para ${activeProject.name}...`}
+            className="w-full rounded-xl border border-[#dce4ea] bg-[#fafcfd] p-3 text-sm text-[#172334] outline-[#13b8a6] resize-y"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#556577] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={readRepoOnNote}
+                onChange={(e) => setReadRepoOnNote(e.target.checked)}
+                className="accent-[#13b8a6] w-4 h-4"
+              />
+              Leer repositorio completo en esta consulta
+            </label>
+
+            <button
+              type="submit"
+              disabled={sendingNote || !noteContent.trim()}
+              className="inline-flex items-center gap-2 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-50 px-4 py-2 text-xs sm:text-sm font-bold text-white transition cursor-pointer"
+            >
+              {sendingNote ? (
+                <Loader2 className="w-4 h-4 operion-spinner" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              {sendingNote ? 'Consultando...' : 'Consultar Asesor IA'}
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 };
