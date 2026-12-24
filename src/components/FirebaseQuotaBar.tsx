@@ -86,13 +86,13 @@ export const FirebaseQuotaBar: React.FC<FirebaseQuotaBarProps> = ({ onNotify }) 
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-label="Ver consumo restante de la capa gratuita de Firebase"
-        className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer hover:brightness-[0.98] ${tone.badge}`}
+        className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl border text-[11px] sm:text-xs font-medium transition cursor-pointer hover:brightness-[0.98] ${tone.badge}`}
       >
         <Flame className="w-3.5 h-3.5 shrink-0" />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <span className="hidden md:inline font-semibold">Firebase gratis:</span>
           <div
-            className="w-16 sm:w-24 h-2 rounded-full bg-white/80 overflow-hidden border border-black/5"
+            className="hidden sm:block w-16 md:w-24 h-2 rounded-full bg-white/80 overflow-hidden border border-black/5"
             title={`Te queda aprox. ${remainingLabel} de la capa gratuita`}
           >
             <div
@@ -100,15 +100,18 @@ export const FirebaseQuotaBar: React.FC<FirebaseQuotaBarProps> = ({ onNotify }) 
               style={{ width: `${Math.max(2, Math.min(100, overallRemainingPct))}%` }}
             />
           </div>
-          <span className="font-bold tabular-nums">{remainingLabel} libre</span>
+          <span className="font-bold tabular-nums whitespace-nowrap">
+            {remainingLabel}
+            <span className="hidden sm:inline"> libre</span>
+          </span>
         </div>
         <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-[330px] sm:w-[370px] rounded-2xl border border-[#e7ecf1] bg-white shadow-2xl p-4 z-50 text-[#172334]">
+        <div className="absolute right-0 mt-2 w-[calc(100vw-24px)] max-w-[360px] rounded-2xl border border-[#e7ecf1] bg-white shadow-2xl p-4 z-50 text-[#172334]">
           <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#eef2f6]">
             <div>
               <div className="flex items-center gap-1.5 text-sm font-bold text-[#172334]">

@@ -406,19 +406,11 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-4">
+        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
           <FirebaseQuotaBar onNotify={showToast} />
           <span className="hidden lg:inline text-xs font-medium text-[#7e8b9d] capitalize">
             {todayFormatted}
           </span>
-          <button
-            type="button"
-            onClick={() => setActiveView('settings')}
-            aria-label="Perfil de Erick"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#6555c8] text-white text-xs sm:text-sm font-bold grid place-items-center cursor-pointer"
-          >
-            E
-          </button>
         </div>
       </header>
 
