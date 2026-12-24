@@ -371,7 +371,7 @@ export const UserStudyView: React.FC<UserStudyViewProps> = ({
             type="button"
             disabled={!activeProject || loadingQuiz}
             onClick={handleGenerateQuiz}
-            className="inline-flex items-center gap-2 rounded-[9px] bg-[#101d2d] hover:bg-[#1b2f47] disabled:opacity-60 px-4 py-2 text-xs sm:text-sm font-bold text-white transition cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[9px] bg-[#101d2d] hover:bg-[#1b2f47] border border-[#243b55] disabled:opacity-60 px-4 py-2 text-xs sm:text-sm font-bold text-white transition cursor-pointer"
           >
             {loadingQuiz ? (
               <Loader2 className="w-4 h-4 operion-spinner text-[#55dacd]" />
@@ -402,13 +402,13 @@ export const UserStudyView: React.FC<UserStudyViewProps> = ({
                   key={q.id}
                   className="rounded-xl border border-[#e7ecf1] bg-[#fafcfd] p-4 space-y-3"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-bold text-[#172334] m-0">
-                      {qIdx + 1}. {q.question}
-                    </p>
-                    <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f2f5f7] text-[#607083]">
+                  <div className="flex flex-col items-start gap-2">
+                    <span className="inline-flex items-center text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#e6f8f4] text-[#078e85]">
                       {q.relatedTopic}
                     </span>
+                    <p className="w-full text-sm sm:text-[15px] font-bold leading-snug text-[#172334] m-0">
+                      {qIdx + 1}. {q.question}
+                    </p>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2">
