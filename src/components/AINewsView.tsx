@@ -412,12 +412,48 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
                 <p className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6] m-0">
                   RUTA DE ESTUDIO
                 </p>
-                <ul className="m-0 pl-4 space-y-1 text-xs text-[#3b4d61]">
+                <ul className="m-0 pl-4 list-disc space-y-1 text-xs text-[#3b4d61]">
                   {studyBundle.learningPath.map((s, i) => (
                     <li key={i}>{s}</li>
                   ))}
                 </ul>
               </div>
+
+              {studyBundle.bibliography.length > 0 && (
+                <div className="rounded-xl border border-[#e7ecf1] bg-[#fafcfd] p-4 space-y-2.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6] m-0">
+                    BIBLIOGRAFÍA INCLUIDA PARA NOTEBOOKLM ({studyBundle.bibliography.length} FUENTES)
+                  </p>
+                  <div className="space-y-2">
+                    {studyBundle.bibliography.map((item, idx) => (
+                      <div
+                        key={`${item.url || item.title}-${idx}`}
+                        className="rounded-lg border border-[#e7ecf1] bg-white p-3 space-y-1"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-bold text-[#172334] m-0 leading-snug">
+                            {item.title}
+                          </p>
+                          {item.url && (
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#078e85] hover:underline shrink-0 no-underline"
+                            >
+                              Abrir
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#556577] m-0 leading-relaxed">
+                          {item.summary}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

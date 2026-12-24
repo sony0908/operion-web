@@ -856,30 +856,53 @@ function formatNotebookLmStudyText(
   overview: string,
   learningPath: string[],
   keyConcepts: Array<{ term: string; explanation: string }>,
-  bibliography: StudyBundle['bibliography']
+  bibliography: StudyBundle['bibliography'],
+  extraSourceMaterial?: string
 ): string {
+  const isGithubSlug = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoRef);
+  const primaryRefLine = isGithubSlug
+    ? `Repositorio: https://github.com/${repoRef}`
+    : bibliography[0]?.url
+    ? `Fuente principal: ${bibliography[0].url}`
+    : `Categoría: ${repoRef}`;
+
+  const uniqueUrls = Array.from(
+    new Set(bibliography.map((b) => b.url).filter((u): u is string => Boolean(u && u.startsWith('http'))))
+  );
+
+  const sourceMaterialBlock = extraSourceMaterial?.trim()
+    ? `
+==================================================
+2. CONTENIDO TÉCNICO EXTRAÍDO DE LA FUENTE
+==================================================
+${extraSourceMaterial.trim()}
+`
+    : '';
+
+  const offset = extraSourceMaterial?.trim() ? 1 : 0;
+
   return `GUÍA DE ESTUDIO Y BIBLIOGRAFÍA PARA NOTEBOOKLM
-Proyecto: ${projectName}
-Repositorio: https://github.com/${repoRef}
+Tema / Proyecto: ${projectName}
+${primaryRefLine}
 Fecha: ${new Date().toISOString().slice(0, 10)}
 
 ==================================================
-1. VISIÓN GENERAL DEL PROYECTO
+1. VISIÓN GENERAL
 ==================================================
 ${overview}
-
+${sourceMaterialBlock}
 ==================================================
-2. RUTA DE APRENDIZAJE RECOMENDADA
+${2 + offset}. RUTA DE APRENDIZAJE RECOMENDADA
 ==================================================
 ${learningPath.map((s) => `- ${s}`).join('\n')}
 
 ==================================================
-3. CONCEPTOS Y TECNOLOGÍAS CLAVE
+${3 + offset}. CONCEPTOS Y TECNOLOGÍAS CLAVE
 ==================================================
 ${keyConcepts.map((c) => `* ${c.term}: ${c.explanation}`).join('\n')}
 
 ==================================================
-4. BIBLIOGRAFÍA Y FUENTES PARA ENTENDER EL REPO
+${4 + offset}. BIBLIOGRAFÍA Y FUENTES RELACIONADAS (${bibliography.length})
 ==================================================
 ${bibliography
   .map(
@@ -887,7 +910,16 @@ ${bibliography
       `${i + 1}. ${b.title} [${b.type}]\n   Por qué leerla: ${b.reason}\n   Resumen: ${b.summary}${b.url ? `\n   Enlace: ${b.url}` : ''}`
   )
   .join('\n\n')}
-`;
+${
+  uniqueUrls.length > 0
+    ? `
+==================================================
+${5 + offset}. ENLACES DIRECTOS PARA PEGAR EN NOTEBOOKLM ("AGREGAR FUENTE -> SITIO WEB")
+==================================================
+${uniqueUrls.join('\n')}
+`
+    : ''
+}`;
 }
 
 /**
@@ -1308,23 +1340,209 @@ Devuelve ÚNICAMENTE JSON válido en español:
   };
 }
 
+function buildBibliographySearchQuery(trend: AITrendItem): string {
+  const cleanedTitle = trend.title
+    .replace(/^(Show HN|Ask HN|Launch HN|Tell HN)\s*:\s*/i, '')
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const stopWords = new Set([
+    'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'into', 'about', 'using', 'how',
+    'why', 'what', 'when', 'para', 'con', 'sobre', 'como', 'una', 'unos', 'del', 'las', 'los',
+  ]);
+  const words = cleanedTitle
+    .split(' ')
+    .filter((w) => w.length > 2 && !stopWords.has(w.toLowerCase()));
+
+  return (words.slice(0, 5).join(' ') || cleanedTitle || trend.title).slice(0, 70);
+}
+
+async function discoverRelatedBibliography(
+  trend: AITrendItem
+): Promise<StudyBundle['bibliography']> {
+  const query = buildBibliographySearchQuery(trend);
+  const existingUrls = new Set(
+    (trend.sources || [])
+      .map((s) => s.url?.replace(/\/+$/, '').toLowerCase())
+      .filter(Boolean)
+  );
+
+  const ghHeaders: Record<string, string> = {
+    'User-Agent': 'OPERION-App-v2',
+    Accept: 'application/vnd.github+json',
+  };
+  const token = process.env.GITHUB_TOKEN;
+  if (token && !token.includes('tu_token')) {
+    ghHeaders['Authorization'] = `Bearer ${token}`;
+  }
+
+  const [arxivRes, ghRes, hnRes, wikiRes] = await Promise.allSettled([
+    // 1. Papers académicos reales en arXiv
+    (async (): Promise<StudyBundle['bibliography']> => {
+      const res = await fetch(
+        `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&start=0&max_results=3&sortBy=relevance`,
+        { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'OPERION-App-v2' } }
+      );
+      if (!res.ok) return [];
+      const xml = await res.text();
+      const entries = Array.from(xml.matchAll(/<entry>([\s\S]*?)<\/entry>/gi));
+      const out: StudyBundle['bibliography'] = [];
+      for (const match of entries.slice(0, 3)) {
+        const block = match[1];
+        const title = decodeHtmlEntities(
+          (block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '').replace(/\s+/g, ' ').trim()
+        );
+        const idUrl = (block.match(/<id>([\s\S]*?)<\/id>/i)?.[1] || '').trim().replace(/^http:/i, 'https:');
+        const abstract = decodeHtmlEntities(
+          (block.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1] || '').replace(/\s+/g, ' ').trim()
+        );
+        if (title && idUrl) {
+          out.push({
+            title: `Paper arXiv: ${title}`,
+            type: 'concept_guide',
+            url: idUrl,
+            reason: 'Paper académico relacionado para profundizar en los fundamentos teóricos.',
+            summary: truncateAtSentence(abstract || title, 220),
+          });
+        }
+      }
+      return out;
+    })(),
+
+    // 2. Repositorios open-source relacionados en GitHub
+    (async (): Promise<StudyBundle['bibliography']> => {
+      const res = await fetch(
+        `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=4`,
+        { signal: AbortSignal.timeout(4500), headers: ghHeaders }
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      const repos = Array.isArray(data.items) ? data.items : [];
+      const out: StudyBundle['bibliography'] = [];
+      for (const r of repos) {
+        const url = String(r.html_url || '');
+        if (!url || existingUrls.has(url.replace(/\/+$/, '').toLowerCase())) continue;
+        out.push({
+          title: `GitHub: ${r.full_name} (${formatCompactCount(r.stargazers_count || 0)} ★)`,
+          type: 'repo_file',
+          url,
+          reason: 'Implementación o herramienta open-source relacionada para comparar enfoques.',
+          summary: decodeHtmlEntities(
+            r.description || `Repositorio relacionado en ${r.language || 'Open Source'}.`
+          ),
+        });
+        if (out.length >= 3) break;
+      }
+      return out;
+    })(),
+
+    // 3. Artículos y debates técnicos en Hacker News
+    (async (): Promise<StudyBundle['bibliography']> => {
+      const res = await fetch(
+        `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=5`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (!res.ok) return [];
+      const data = await res.json();
+      const hits = Array.isArray(data.hits) ? data.hits : [];
+      const out: StudyBundle['bibliography'] = [];
+      for (const h of hits) {
+        const url = String(h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : ''));
+        if (!url || !h.title || existingUrls.has(url.replace(/\/+$/, '').toLowerCase())) continue;
+        out.push({
+          title: `Artículo / Debate técnico: ${h.title}`,
+          type: 'architecture',
+          url,
+          reason: `Discusión técnica en Hacker News (${h.points || 0} puntos, ${h.num_comments || 0} comentarios).`,
+          summary: `Referencia práctica y experiencia de ingenieros sobre "${h.title}".`,
+        });
+        if (out.length >= 3) break;
+      }
+      return out;
+    })(),
+
+    // 4. Contexto conceptual en Wikipedia (ES, con respaldo EN)
+    (async (): Promise<StudyBundle['bibliography']> => {
+      const fetchWiki = async (lang: 'es' | 'en') => {
+        const res = await fetch(
+          `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=2`,
+          { signal: AbortSignal.timeout(3500), headers: { 'User-Agent': 'OPERION-App-v2' } }
+        );
+        if (!res.ok) return [];
+        const data = await res.json();
+        const results = Array.isArray(data?.query?.search) ? data.query.search : [];
+        return results.map((item: any) => ({
+          title: `Wikipedia (${lang.toUpperCase()}): ${item.title}`,
+          type: 'concept_guide' as const,
+          url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(String(item.title).replace(/\s+/g, '_'))}`,
+          reason: 'Marco conceptual base para complementar el estudio en NotebookLM.',
+          summary: truncateAtSentence(
+            decodeHtmlEntities(String(item.snippet || '').replace(/<[^>]+>/g, ' ')),
+            180
+          ),
+        }));
+      };
+      const esItems = await fetchWiki('es');
+      if (esItems.length > 0) return esItems.slice(0, 2);
+      return (await fetchWiki('en')).slice(0, 2);
+    })(),
+  ]);
+
+  const discovered: StudyBundle['bibliography'] = [];
+  for (const result of [arxivRes, ghRes, hnRes, wikiRes]) {
+    if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+      discovered.push(...result.value);
+    }
+  }
+
+  // Deduplicar por URL normalizada
+  const seen = new Set<string>(existingUrls);
+  const unique: StudyBundle['bibliography'] = [];
+  for (const item of discovered) {
+    const key = (item.url || item.title).replace(/\/+$/, '').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique.slice(0, 10);
+}
+
 export async function generateTrendStudyBundle(trend: AITrendItem): Promise<StudyBundle> {
+  const [extracted, relatedBib] = await Promise.all([
+    extractRealSourceContext(trend),
+    discoverRelatedBibliography(trend),
+  ]);
+
+  const baseBibliography: StudyBundle['bibliography'] = (trend.sources || []).map((s) => ({
+    title: s.title,
+    type: 'official_docs',
+    url: s.url,
+    reason: `Fuente principal de ${trend.title}.`,
+    summary: extracted.summarySource || trend.summary,
+  }));
+
+  const mergedBibliography: StudyBundle['bibliography'] = [...baseBibliography, ...relatedBib];
   const ai = getGeminiClient();
 
   if (ai) {
     try {
-      const prompt = `Eres un tutor de tecnologías emergentes de IA. Genera una guía de estudio y bibliografía completa para NotebookLM sobre esta tendencia:
+      const prompt = `Eres un tutor de tecnologías emergentes de IA. Genera una guía de estudio y bibliografía completa en español para NotebookLM sobre esta tendencia:
 TÍTULO: ${trend.title}
 CATEGORÍA: ${trend.categoryLabel}
 RESUMEN: ${trend.summary}
-FUENTES BASE: ${JSON.stringify(trend.sources)}
+CONTENIDO EXTRAÍDO DE LA FUENTE:
+${extracted.rawForAi || trend.summary}
+FUENTES ENCONTRADAS (INCLUYE ESTAS Y PUEDES COMPLEMENTAR):
+${JSON.stringify(mergedBibliography.map((b) => ({ title: b.title, url: b.url, type: b.type })))}
 
 Devuelve ÚNICAMENTE JSON válido:
 {
-  "overview": "explicación clara y práctica de esta tecnología IA",
+  "overview": "explicación clara, técnica y práctica en español de esta tecnología IA",
   "learningPath": ["Paso 1...", "Paso 2...", "Paso 3...", "Paso 4..."],
   "keyConcepts": [{"term": "...", "explanation": "..."}],
-  "bibliography": [{"title": "...", "type": "official_docs|concept_guide|architecture", "url": "https://...", "reason": "...", "summary": "..."}]
+  "bibliography": [{"title": "...", "type": "official_docs|concept_guide|architecture|repo_file", "url": "https://...", "reason": "...", "summary": "..."}]
 }`;
       const res = await ai.models.generateContent({
         model: getGeminiModel(),
@@ -1336,7 +1554,14 @@ Devuelve ÚNICAMENTE JSON válido:
         const overview = parsed.overview || trend.summary;
         const learningPath = parsed.learningPath || [];
         const keyConcepts = parsed.keyConcepts || [];
-        const bibliography = parsed.bibliography || [];
+        const aiBib: StudyBundle['bibliography'] = Array.isArray(parsed.bibliography) ? parsed.bibliography : [];
+        const seen = new Set(aiBib.map((b) => (b.url || b.title).replace(/\/+$/, '').toLowerCase()));
+        const finalBib = [
+          ...aiBib,
+          ...mergedBibliography.filter(
+            (b) => !seen.has((b.url || b.title).replace(/\/+$/, '').toLowerCase())
+          ),
+        ];
         return {
           projectId: trend.id,
           projectName: trend.title,
@@ -1345,41 +1570,53 @@ Devuelve ÚNICAMENTE JSON válido:
           overview,
           learningPath,
           keyConcepts,
-          bibliography,
+          bibliography: finalBib,
           notebookLmText: formatNotebookLmStudyText(
             trend.title,
             trend.categoryLabel,
             overview,
             learningPath,
             keyConcepts,
-            bibliography
+            finalBib,
+            extracted.rawForAi
           ),
         };
       }
     } catch {
-      // fallback estructurado
+      // fallback estructurado enriquecido
     }
   }
 
-  const overview = `${trend.summary} ${trend.whyItMatters}`;
+  // Fallback enriquecido con contenido real + traducción al español + bibliografía multi-fuente
+  const rawOverview =
+    extracted.summarySource ||
+    (trend.id.startsWith('hn-trend-') ? trend.title : trend.summary || trend.title);
+
+  const [overviewEs, ...translatedBullets] = await Promise.all([
+    translateTextToSpanish(rawOverview),
+    ...extracted.bullets.slice(0, 3).map((b) => translateTextToSpanish(b)),
+  ]);
+
+  const overview = overviewEs || rawOverview;
   const learningPath = [
-    `1. Comprender qué problema resuelve ${trend.title} y cuándo conviene usarlo.`,
-    `2. Revisar las fuentes oficiales y arquitectura recomendada de ${trend.categoryLabel}.`,
-    `3. Probar una implementación mínima en uno de tus proyectos personales: ${trend.howToApply}`,
-    `4. Completar la prueba interactiva para confirmar que dominas los conceptos clave.`,
+    `1. Revisar la fuente principal de ${trend.title} para entender su arquitectura y casos de uso.`,
+    `2. Comparar los papers de arXiv y repositorios relacionados incluidos en la bibliografía para ver alternativas y fundamentos.`,
+    `3. Analizar los debates técnicos y documentación complementaria directamente dentro de NotebookLM.`,
+    `4. Completar la prueba interactiva en Operion para validar comprensión práctica.`,
   ];
-  const keyConcepts = [
-    { term: trend.categoryLabel, explanation: trend.summary },
-    { term: 'Valor práctico', explanation: trend.whyItMatters },
-    { term: 'Aplicación en tus proyectos', explanation: trend.howToApply },
-  ];
-  const bibliography: StudyBundle['bibliography'] = trend.sources.map((s) => ({
-    title: s.title,
-    type: 'official_docs',
-    url: s.url,
-    reason: `Fuente recomendada para profundizar en ${trend.title}.`,
-    summary: trend.summary,
-  }));
+
+  const keyConcepts: Array<{ term: string; explanation: string }> =
+    translatedBullets.filter(Boolean).length > 0
+      ? translatedBullets
+          .filter(Boolean)
+          .map((bullet, idx) => ({
+            term: `Punto técnico ${idx + 1}`,
+            explanation: bullet,
+          }))
+      : [
+          { term: trend.title, explanation: overview },
+          { term: 'Relevancia', explanation: trend.whyItMatters },
+        ];
 
   return {
     projectId: trend.id,
@@ -1389,14 +1626,15 @@ Devuelve ÚNICAMENTE JSON válido:
     overview,
     learningPath,
     keyConcepts,
-    bibliography,
+    bibliography: mergedBibliography,
     notebookLmText: formatNotebookLmStudyText(
       trend.title,
       trend.categoryLabel,
       overview,
       learningPath,
       keyConcepts,
-      bibliography
+      mergedBibliography,
+      extracted.rawForAi
     ),
   };
 }
