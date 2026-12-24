@@ -90,13 +90,13 @@ h1, h2, h3, .font-display {
 }
 
 .operion-calendar-day.muted-day {
-  background: #4d5b6c;
-  color: #ced7e1;
+  background: rgba(212, 224, 237, 0.22);
+  color: rgba(206, 215, 225, 0.52);
 }
 
 .operion-calendar-day.muted-day.work-day {
-  background: #76546a;
-  color: #ead5e0;
+  background: rgba(237, 142, 188, 0.22);
+  color: rgba(234, 213, 224, 0.52);
 }
 
 .operion-calendar-day.today {

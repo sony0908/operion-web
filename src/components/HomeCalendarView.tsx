@@ -21,7 +21,6 @@ import type {
   ShiftSettings,
 } from '../types';
 import {
-  cycleLabel,
   dateKeyFromDateTime,
   formatChileDate,
   isWorkShift,
@@ -206,10 +205,6 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   };
 
   const monthTitle = formatChileDate(displayedMonth, { month: 'long', year: 'numeric' });
-  const baseStatusText = `Base ${formatChileDate(parseLocalDate(shiftSettings.anchorDate), {
-    day: '2-digit',
-    month: 'short',
-  })} · ${cycleLabel(shiftSettings.anchorCycle)} · ${shiftSettings.workStart}–${shiftSettings.workEnd}`;
 
   // Datos del día actualmente desplegado
   const selectedDayInfo = useMemo(() => {
@@ -234,15 +229,10 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   return (
     <section className="w-full flex flex-col">
       {/* Barra superior compacta a ancho completo: sin tarjeta, botón Añadir en verde */}
-      <div className="w-full px-3 sm:px-6 py-3 bg-[#f6f8fa] flex items-center justify-between gap-2 border-b border-[#e7ecf1]">
-        <div className="min-w-0">
-          <p className="text-[10px] font-bold tracking-[1.1px] uppercase text-[#8a99aa] m-0">
-            TURNO 2×2 · TOCA UN DÍA PARA ANOTAR
-          </p>
-          <p className="text-xs font-semibold text-[#172334] truncate m-0">
-            {baseStatusText}
-          </p>
-        </div>
+      <div className="w-full px-3 sm:px-6 py-2.5 bg-[#f6f8fa] flex items-center justify-between gap-2 border-b border-[#e7ecf1]">
+        <h1 className="text-base sm:text-xl font-bold tracking-tight text-[#172334] m-0">
+          Calendario
+        </h1>
 
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -251,7 +241,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#b9e7e0] bg-white px-2.5 sm:px-3 py-2 text-xs font-bold text-[#078e85] hover:bg-[#e5faf6] transition cursor-pointer"
           >
             <Settings2 className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline sm:inline">Ciclo</span>
+            <span>Ciclo</span>
           </button>
 
           <button
@@ -318,10 +308,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   day.working ? 'work-day' : 'rest-day'
                 } ${day.isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}`}
               >
-                <div className="w-full flex items-center justify-between gap-0.5 relative z-10">
-                  <span className="text-[8px] sm:text-[10px] font-bold uppercase tracking-tight opacity-80 truncate">
-                    {day.shift.replace('Día ', 'D').replace('Libre ', 'L')}
-                  </span>
+                <div className="w-full flex items-center justify-end relative z-10">
                   <span
                     className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full grid place-items-center text-[11px] sm:text-sm font-bold shrink-0 ${
                       day.isToday ? 'bg-[#0d9e91] text-white' : ''
@@ -331,14 +318,9 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   </span>
                 </div>
 
-                {/* Marca de turno sutil */}
-                <span className="pointer-events-none absolute inset-0 grid place-items-center pt-3 font-display text-sm sm:text-xl font-medium opacity-25">
-                  {day.working ? 'T' : ''}
-                </span>
-
                 {/* Eventos/Notas/Alarmas del día */}
                 <div className="relative z-10 mt-1 w-full grid gap-0.5 sm:gap-1">
-                  {day.events.slice(0, 2).map((ev) => {
+                  {day.events.slice(0, 3).map((ev) => {
                     const meta = ENTRY_TYPE_META[ev.type];
                     return (
                       <span
@@ -349,9 +331,9 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                       </span>
                     );
                   })}
-                  {day.events.length > 2 && (
+                  {day.events.length > 3 && (
                     <span className="text-[8px] sm:text-[9px] font-bold opacity-80 px-1">
-                      +{day.events.length - 2} más
+                      +{day.events.length - 3} más
                     </span>
                   )}
                 </div>
@@ -359,23 +341,6 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
             );
           })}
         </div>
-      </div>
-
-      {/* Leyenda compacta */}
-      <div className="px-3 sm:px-6 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[#7c8b9c] bg-[#f6f8fa]">
-        <span className="inline-flex items-center gap-1.5">
-          <i className="w-2.5 h-2.5 rounded-[2px] bg-[#ed8ebc] inline-block" />
-          Turno {shiftSettings.workStart}–{shiftSettings.workEnd}
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <i className="w-2.5 h-2.5 rounded-[2px] bg-[#d4e0ed] inline-block border border-[#c0cedd]" />
-          Libre
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <i className="w-2.5 h-2.5 rounded-[2px] bg-[#13b8a6] inline-block" />
-          Hoy
-        </span>
-        <span className="text-[#96a3b2]">· Toca cualquier día para desplegar notas, alarmas o recordatorios</span>
       </div>
 
       {/* PANEL DESPLEGABLE DEL DÍA (Bottom Sheet en celular / Modal limpio en escritorio) */}
@@ -402,18 +367,11 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                 <h2 className="text-lg sm:text-xl font-bold text-[#172334] capitalize mt-0.5 m-0">
                   {selectedDayInfo.fullLabel}
                 </h2>
-                <span
-                  className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    selectedDayInfo.working
-                      ? 'bg-[#fce4ef] text-[#8a1d4f]'
-                      : 'bg-[#e6eff8] text-[#1f3b5c]'
-                  }`}
-                >
-                  {selectedDayInfo.shift} ·{' '}
-                  {selectedDayInfo.working
-                    ? `Turno ${shiftSettings.workStart}–${shiftSettings.workEnd}`
-                    : 'Día libre / descanso'}
-                </span>
+                {selectedDayInfo.working && (
+                  <span className="mt-1.5 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#fce4ef] text-[#8a1d4f]">
+                    {selectedDayInfo.shift}
+                  </span>
+                )}
               </div>
 
               <button
