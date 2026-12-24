@@ -281,6 +281,7 @@ export default function App() {
     date: string;
     type: DayEntryType;
     text: string;
+    emoji?: string;
     time?: string;
     area?: PersonalArea;
   }) => {
@@ -293,6 +294,7 @@ export default function App() {
           date: entry.date,
           type: entry.type,
           text: entry.text,
+          emoji: entry.emoji,
           time: entry.time,
           area: entry.area,
           done: false,

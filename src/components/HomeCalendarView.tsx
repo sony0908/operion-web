@@ -44,6 +44,7 @@ interface HomeCalendarViewProps {
     date: string;
     type: DayEntryType;
     text: string;
+    emoji?: string;
     time?: string;
     area?: PersonalArea;
   }) => void;
@@ -55,37 +56,39 @@ interface HomeCalendarViewProps {
   onNotify: (msg: string) => void;
 }
 
+const QUICK_EMOJIS = ['📝', '🔔', '⏰', '✅', '🏥', '💊', '🛒', '🎂', '🎉', '🚗', '💪', '📚', '💡', '❤️', '✈️', '☕'];
+
 const ENTRY_TYPE_META: Record<
   DayEntryType,
-  { label: string; badgeClass: string; chipClass: string; icon: React.ComponentType<any>; prefix: string }
+  { label: string; badgeClass: string; chipClass: string; icon: React.ComponentType<any>; defaultEmoji: string }
 > = {
   note: {
     label: 'Nota',
     badgeClass: 'bg-[#eef2ff] text-[#4338ca]',
     chipClass: 'bg-white/90 text-[#1e293b]',
     icon: StickyNote,
-    prefix: '✎',
+    defaultEmoji: '📝',
   },
   reminder: {
     label: 'Recordatorio',
     badgeClass: 'bg-[#ffeff7] text-[#9d174d]',
     chipClass: 'bg-[#ffeff7]/90 text-[#802143]',
     icon: Bell,
-    prefix: '♧',
+    defaultEmoji: '🔔',
   },
   alarm: {
     label: 'Alarma',
     badgeClass: 'bg-[#fff3db] text-[#b45309]',
     chipClass: 'bg-[#fff3db]/95 text-[#92400e]',
     icon: AlarmClock,
-    prefix: '⏰',
+    defaultEmoji: '⏰',
   },
   task: {
     label: 'Tarea',
     badgeClass: 'bg-[#e6f8f4] text-[#07685f]',
     chipClass: 'bg-[#e8fffb]/92 text-[#07685f]',
     icon: CheckCircle2,
-    prefix: '✓',
+    defaultEmoji: '✅',
   },
 };
 
@@ -115,6 +118,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   const [dayText, setDayText] = useState('');
   const [dayEntryType, setDayEntryType] = useState<DayEntryType>('note');
   const [dayEntryTime, setDayEntryTime] = useState('');
+  const [dayEmoji, setDayEmoji] = useState('📝');
 
   // Prompt de cambio de turno (¿por cuál turno cambiaste?)
   const [swapPromptOpen, setSwapPromptOpen] = useState(false);
@@ -152,16 +156,19 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         ...matchedEntries.map((e) => ({
           id: `de-${e.id}`,
           type: e.type,
+          emoji: e.emoji || ENTRY_TYPE_META[e.type].defaultEmoji,
           title: e.time ? `${e.time} ${e.text}` : e.text,
         })),
         ...matchedReminders.map((r) => ({
           id: `r-${r.id}`,
           type: 'reminder' as DayEntryType,
+          emoji: '🔔',
           title: r.title,
         })),
         ...matchedTasks.map((t) => ({
           id: `t-${t.id}`,
           type: 'task' as DayEntryType,
+          emoji: '✅',
           title: t.title,
         })),
       ];
@@ -182,6 +189,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   const openDayPanel = (iso: string, defaultType: DayEntryType = 'note') => {
     setSelectedDate(iso);
     setDayEntryType(defaultType);
+    setDayEmoji(ENTRY_TYPE_META[defaultType].defaultEmoji);
     setDayText('');
     setDayEntryTime('');
     setSwapPromptOpen(false);
@@ -229,6 +237,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
       date: selectedDate,
       type: dayEntryType,
       text: dayText.trim(),
+      emoji: dayEmoji.trim() || ENTRY_TYPE_META[dayEntryType].defaultEmoji,
       time: dayEntryTime || undefined,
     });
     setDayText('');
@@ -389,25 +398,25 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   </span>
                 </div>
 
-                {/* Eventos/Notas/Alarmas del día */}
-                <div className="relative z-10 mt-1 w-full grid gap-0.5 sm:gap-1">
-                  {day.events.slice(0, 3).map((ev) => {
-                    const meta = ENTRY_TYPE_META[ev.type];
-                    return (
+                {/* Solo emojis limpios en la celda del calendario (sin texto sobrecargado) */}
+                {day.events.length > 0 && (
+                  <div className="relative z-10 mt-1.5 w-full flex flex-wrap items-center justify-center sm:justify-start gap-1">
+                    {day.events.slice(0, 6).map((ev) => (
                       <span
                         key={ev.id}
-                        className={`block w-full truncate rounded px-1 py-0.5 text-[8px] sm:text-[10px] font-bold leading-tight ${meta.chipClass}`}
+                        title={ev.title}
+                        className="text-sm sm:text-lg leading-none select-none"
                       >
-                        {meta.prefix} {ev.title}
+                        {ev.emoji}
                       </span>
-                    );
-                  })}
-                  {day.events.length > 3 && (
-                    <span className="text-[8px] sm:text-[9px] font-bold opacity-80 px-1">
-                      +{day.events.length - 3} más
-                    </span>
-                  )}
-                </div>
+                    ))}
+                    {day.events.length > 6 && (
+                      <span className="text-[9px] font-bold opacity-75">
+                        +{day.events.length - 6}
+                      </span>
+                    )}
+                  </div>
+                )}
               </button>
             );
           })}
@@ -612,7 +621,10 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                     <button
                       key={t}
                       type="button"
-                      onClick={() => setDayEntryType(t)}
+                      onClick={() => {
+                        setDayEntryType(t);
+                        setDayEmoji(meta.defaultEmoji);
+                      }}
                       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold border transition cursor-pointer ${
                         active
                           ? 'bg-[#101d2d] text-[#55dacd] border-[#101d2d]'
@@ -624,6 +636,42 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Selector rápido de emoji para mostrar en el calendario */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6]">
+                    EMOJI EN EL CALENDARIO
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={dayEmoji}
+                    onChange={(e) => setDayEmoji(e.target.value)}
+                    aria-label="Emoji personalizado"
+                    className="w-12 text-center rounded-lg border border-[#dce4ea] bg-white py-0.5 text-sm outline-[#13b8a6]"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_EMOJIS.map((em) => {
+                    const active = dayEmoji === em;
+                    return (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => setDayEmoji(em)}
+                        className={`w-8 h-8 rounded-lg text-base grid place-items-center border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#e6f8f4] border-[#13b8a6] scale-105'
+                            : 'bg-white border-[#e7ecf1] hover:border-[#13b8a6]'
+                        }`}
+                      >
+                        {em}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <textarea
@@ -685,6 +733,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                 <div className="space-y-2">
                   {selectedDayInfo.entries.map((entry) => {
                     const meta = ENTRY_TYPE_META[entry.type];
+                    const shownEmoji = entry.emoji || meta.defaultEmoji;
                     return (
                       <div
                         key={`de-${entry.id}`}
@@ -702,6 +751,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span className="text-sm leading-none">{shownEmoji}</span>
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meta.badgeClass}`}
                               >

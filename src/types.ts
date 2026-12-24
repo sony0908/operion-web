@@ -42,6 +42,7 @@ export interface DayEntry {
   date: string; // YYYY-MM-DD
   type: DayEntryType;
   text: string;
+  emoji?: string;
   time?: string; // HH:MM
   area?: PersonalArea;
   done?: boolean;

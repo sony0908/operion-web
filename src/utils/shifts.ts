@@ -75,19 +75,27 @@ export interface LocalCalendarState {
   shiftSettings: ShiftSettings;
 }
 
-export function getDefaultCalendarState(): LocalCalendarState {
-  const d2 = new Date();
-  d2.setDate(d2.getDate() + 2);
-  d2.setHours(9, 45, 0, 0);
+const LEGACY_SEED_TASK_TITLES = new Set([
+  'Preparar colación para el turno',
+  'Revisar pendientes de proyectos',
+  'Preparar comida y agua para el turno',
+  'Revisar pendientes críticos antes de salir',
+  'Procesar capturas del Inbox',
+  'Avanzar una tarea de Ciberseguridad',
+  'Registrar energía y ánimo del día',
+]);
 
+const LEGACY_SEED_REMINDER_TITLES = new Set([
+  'Revisar relevo de turno',
+  'Control niño sano',
+  'Revisar parte del trabajo',
+  'Aniversario',
+]);
+
+export function getDefaultCalendarState(): LocalCalendarState {
   return {
-    tasks: [
-      { id: 1, title: 'Preparar colación para el turno', area: 'work', due: todayISO(), done: false },
-      { id: 2, title: 'Revisar pendientes de proyectos', area: 'personal', due: plusDaysISO(1), done: false },
-    ],
-    reminders: [
-      { id: 11, title: 'Revisar relevo de turno', area: 'work', when: d2.toISOString() },
-    ],
+    tasks: [],
+    reminders: [],
     dayEntries: [],
     shiftOverrides: {},
     shiftSettings: {
@@ -121,9 +129,20 @@ export function loadCalendarState(): LocalCalendarState {
     const raw = localStorage.getItem(SHIFT_STORE_KEY);
     if (!raw) return defaults;
     const saved = JSON.parse(raw);
+    const cleanedTasks = Array.isArray(saved.tasks)
+      ? saved.tasks.filter(
+          (t: any) => !(typeof t?.id === 'number' && t.id <= 20 && LEGACY_SEED_TASK_TITLES.has(t.title))
+        )
+      : [];
+    const cleanedReminders = Array.isArray(saved.reminders)
+      ? saved.reminders.filter(
+          (r: any) => !(typeof r?.id === 'number' && r.id <= 20 && LEGACY_SEED_REMINDER_TITLES.has(r.title))
+        )
+      : [];
+
     return {
-      tasks: Array.isArray(saved.tasks) ? saved.tasks : defaults.tasks,
-      reminders: Array.isArray(saved.reminders) ? saved.reminders : defaults.reminders,
+      tasks: cleanedTasks,
+      reminders: cleanedReminders,
       dayEntries: Array.isArray(saved.dayEntries) ? saved.dayEntries : [],
       shiftOverrides: normalizeOverrides(saved.shiftOverrides),
       shiftSettings: {
