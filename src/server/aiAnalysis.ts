@@ -1075,116 +1075,28 @@ export function evaluateProjectQuiz(
 }
 
 // ============================================================================
-// IA NOVEDADES: BÚSQUEDA DE TENDENCIAS EN VIVO + BIBLIOGRAFÍA + PRUEBAS
+// IA NOVEDADES: BÚSQUEDA REAL DE TENDENCIAS IA (GITHUB STARS + EMERGENTES + HN)
 // ============================================================================
 
-const TREND_CATEGORY_LABELS: Record<Exclude<AITrendCategory, 'all'>, string> = {
-  mcp: 'MCP',
-  skills: 'Skills',
-  agents: 'Agentes',
-  connectors: 'Conectores',
-  models: 'Modelos nuevos',
-};
+function daysAgoISO(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toISOString().slice(0, 10);
+}
 
-const CURATED_BASE_TRENDS: AITrendItem[] = [
-  {
-    id: 'trend-mcp-protocol',
-    title: 'Model Context Protocol (MCP) — Conectores universales para agentes IA',
-    category: 'mcp',
-    categoryLabel: 'MCP',
-    summary:
-      'Estándar abierto para conectar modelos y agentes IA con bases de datos, GitHub, calendarios y herramientas locales sin escribir integraciones repetidas.',
-    whyItMatters:
-      'Permite reutilizar el mismo servidor de herramientas entre distintos clientes IA (Antigravity, Gemini CLI, IDEs) con permisos controlados.',
-    howToApply:
-      'Crea un servidor MCP liviano para exponer tus proyectos o notas estructuradas en JSON y ahorrar tokens en cada consulta.',
-    difficulty: 'Intermedio',
-    publishedAt: new Date().toISOString(),
-    sources: [
-      { title: 'Documentación oficial de MCP', url: 'https://modelcontextprotocol.io/introduction' },
-      { title: 'Servidores MCP de referencia (GitHub)', url: 'https://github.com/modelcontextprotocol/servers' },
-    ],
-  },
-  {
-    id: 'trend-agent-skills',
-    title: 'Agent Skills (SKILL.md) — Conocimiento modular bajo demanda',
-    category: 'skills',
-    categoryLabel: 'Skills',
-    summary:
-      'Patrón de empaquetar procedimientos, reglas de estilo, sanitización o flujos técnicos en archivos SKILL.md que el agente solo carga cuando la tarea lo requiere.',
-    whyItMatters:
-      'Reduce drásticamente el consumo de tokens frente a prompts gigantes fijos y garantiza resultados consistentes entre proyectos.',
-    howToApply:
-      'Usa tu sección IA Aprendizaje para generar skills personalizadas por área (Frontend, Sanitización, Despliegue) y cargarlas solo cuando correspondan.',
-    difficulty: 'Básico',
-    publishedAt: new Date().toISOString(),
-    sources: [
-      { title: 'Especificación abierta de Agent Skills', url: 'https://agentskills.io/' },
-    ],
-  },
-  {
-    id: 'trend-multi-agent-workflows',
-    title: 'Orquestación de Agentes y Subagentes especializados',
-    category: 'agents',
-    categoryLabel: 'Agentes',
-    summary:
-      'Arquitectura donde un coordinador delega investigación, edición de código, pruebas y verificación en navegador a subagentes con contextos aislados.',
-    whyItMatters:
-      'Evita contaminar la ventana de contexto principal y permite resolver tareas complejas en paralelo con mayor precisión.',
-    howToApply:
-      'Divide tareas grandes de tus repositorios en subtareas claras: un subagente investiga archivos y otro implementa cambios puntuales.',
-    difficulty: 'Intermedio',
-    publishedAt: new Date().toISOString(),
-    sources: [
-      { title: 'Google ADK — Agent Development Kit', url: 'https://google.github.io/adk-docs/' },
-      { title: 'Gemini API — Function Calling & Agents', url: 'https://ai.google.dev/gemini-api/docs/function-calling' },
-    ],
-  },
-  {
-    id: 'trend-connectors-tool-calling',
-    title: 'Conectores OAuth, Function Calling y Structured Outputs (JSON)',
-    category: 'connectors',
-    categoryLabel: 'Conectores',
-    summary:
-      'Uso de esquemas JSON estrictos y llamadas a herramientas (Function Calling) para que la IA ejecute acciones reales en APIs como GitHub, Firebase o Google Workspace.',
-    whyItMatters:
-      'Convierte a la IA de un simple chat de texto en un centro operativo capaz de leer repos, crear tareas y validar datos con respuestas predecibles.',
-    howToApply:
-      'Exige siempre responseMimeType: application/json en tus endpoints de Operion y separa lecturas rápidas de acciones de escritura.',
-    difficulty: 'Intermedio',
-    publishedAt: new Date().toISOString(),
-    sources: [
-      { title: 'Gemini Structured Outputs', url: 'https://ai.google.dev/gemini-api/docs/structured-output' },
-    ],
-  },
-  {
-    id: 'trend-new-models-context-caching',
-    title: 'Modelos Flash / Reasoning y Context Caching para ahorrar tokens',
-    category: 'models',
-    categoryLabel: 'Modelos nuevos',
-    summary:
-      'Combinación de modelos rápidos (Flash) para tareas frecuentes con modelos de razonamiento profundo solo para arquitectura, más caché de contexto para repos grandes.',
-    whyItMatters:
-      'Permite mantener costos bajos y respuestas rápidas sin sacrificar calidad cuando se analiza un repositorio completo.',
-    howToApply:
-      'Usa modelos Flash + contexto JSON compacto para el día a día y activa lectura profunda o modelos Pro solo en refactors grandes.',
-    difficulty: 'Básico',
-    publishedAt: new Date().toISOString(),
-    sources: [
-      { title: 'Modelos Gemini y capacidades', url: 'https://ai.google.dev/gemini-api/docs/models' },
-      { title: 'Context Caching en Gemini API', url: 'https://ai.google.dev/gemini-api/docs/caching' },
-    ],
-  },
-];
+function formatCompactCount(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
 
-function inferTrendCategory(text: string, fallback: Exclude<AITrendCategory, 'all'>): Exclude<AITrendCategory, 'all'> {
-  const lower = text.toLowerCase();
-  if (lower.includes('mcp') || lower.includes('model context protocol')) return 'mcp';
-  if (lower.includes('skill') || lower.includes('prompt')) return 'skills';
-  if (lower.includes('connector') || lower.includes('tool') || lower.includes('oauth') || lower.includes('plugin')) return 'connectors';
-  if (lower.includes('gemini') || lower.includes('claude') || lower.includes('gpt') || lower.includes('llm') || lower.includes('model')) return 'models';
-  if (lower.includes('agent') || lower.includes('agente') || lower.includes('swarm')) return 'agents';
-  return fallback;
+function formatRelativeDays(dateIso: string): string {
+  const diffDays = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(dateIso).getTime()) / 86400000)
+  );
+  if (diffDays === 0) return 'hoy';
+  if (diffDays === 1) return 'hace 1 día';
+  return `hace ${diffDays} días`;
 }
 
 export async function searchAITrends(options?: {
@@ -1194,132 +1106,165 @@ export async function searchAITrends(options?: {
   const category = options?.category || 'all';
   const rawQuery = (options?.query || '').trim();
 
-  const categorySearchTerms: Record<AITrendCategory, string> = {
-    all: 'mcp OR "ai agent" OR "agent skills" OR llm',
-    mcp: '"model context protocol" OR mcp-server',
-    skills: '"agent skills" OR "SKILL.md" OR "claude skills"',
-    agents: '"ai agents" OR "multi-agent" OR "coding agent"',
-    connectors: '"ai connector" OR "function calling" OR "tool use" llm',
-    models: 'gemini OR llm OR "reasoning model" OR "context caching"',
+  const ghHeaders: Record<string, string> = {
+    'User-Agent': 'OPERION-App-v2',
+    Accept: 'application/vnd.github+json',
   };
-
-  const ghQuery = rawQuery
-    ? `${rawQuery} ai OR llm OR agent`
-    : categorySearchTerms[category];
-  const hnQuery = rawQuery || (category === 'all' ? 'MCP AI agents LLM' : category);
-
-  const liveItems: AITrendItem[] = [];
-
-  // 1. Búsqueda en vivo en GitHub (repositorios tendencia)
-  try {
-    const ghHeaders: Record<string, string> = {
-      'User-Agent': 'OPERION-App-v2',
-      Accept: 'application/vnd.github+json',
-    };
-    const token = process.env.GITHUB_TOKEN;
-    if (token && !token.includes('tu_token')) {
-      ghHeaders['Authorization'] = `Bearer ${token}`;
-    }
-
-    const ghRes = await fetch(
-      `https://api.github.com/search/repositories?q=${encodeURIComponent(ghQuery)}&sort=updated&order=desc&per_page=6`,
-      { signal: AbortSignal.timeout(6000), headers: ghHeaders }
-    );
-    if (ghRes.ok) {
-      const ghData = await ghRes.json();
-      const repos = Array.isArray(ghData.items) ? ghData.items : [];
-      for (const r of repos.slice(0, 4)) {
-        const cat = inferTrendCategory(
-          `${r.name} ${r.description || ''}`,
-          category === 'all' ? 'agents' : category
-        );
-        liveItems.push({
-          id: `gh-trend-${r.id}`,
-          title: `${r.name} — Tendencia GitHub`,
-          category: cat,
-          categoryLabel: TREND_CATEGORY_LABELS[cat],
-          summary:
-            r.description ||
-            `Repositorio activo en tendencia relacionado con ${TREND_CATEGORY_LABELS[cat]} (${r.language || 'Open Source'}).`,
-          whyItMatters: `Proyecto activo en GitHub con ${r.stargazers_count || 0} estrellas y actualizaciones recientes en el ecosistema IA.`,
-          howToApply: `Explora su arquitectura y ejemplos para evaluar si puedes integrarlo como conector, skill o patrón en tus proyectos.`,
-          difficulty: 'Intermedio',
-          stars: r.stargazers_count || 0,
-          publishedAt: r.updated_at || new Date().toISOString(),
-          sources: [
-            { title: `GitHub: ${r.full_name}`, url: r.html_url },
-            ...(r.homepage ? [{ title: 'Sitio / Docs oficiales', url: r.homepage }] : []),
-          ],
-        });
-      }
-    }
-  } catch {
-    // fallback silencioso si GitHub limita tasa
+  const token = process.env.GITHUB_TOKEN;
+  if (token && !token.includes('tu_token')) {
+    ghHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  // 2. Búsqueda en vivo en Hacker News (novedades recientes de la comunidad IA)
-  try {
-    const hnRes = await fetch(
-      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(hnQuery)}&tags=story&hitsPerPage=4`,
-      { signal: AbortSignal.timeout(5000) }
-    );
-    if (hnRes.ok) {
-      const hnData = await hnRes.json();
-      const hits = Array.isArray(hnData.hits) ? hnData.hits : [];
-      for (const h of hits.slice(0, 3)) {
-        if (!h.title) continue;
-        const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
-        const cat = inferTrendCategory(h.title, category === 'all' ? 'models' : category);
-        liveItems.push({
-          id: `hn-trend-${h.objectID}`,
-          title: h.title,
-          category: cat,
-          categoryLabel: TREND_CATEGORY_LABELS[cat],
-          summary: `Discusión y novedad destacada en la comunidad técnica sobre ${TREND_CATEGORY_LABELS[cat]} (${h.points || 0} votos).`,
-          whyItMatters: 'Refleja herramientas y enfoques que desarrolladores están probando ahora mismo en producción.',
-          howToApply: 'Genera la bibliografía para NotebookLM y valida si aplica a tu flujo de trabajo actual.',
-          difficulty: 'Intermedio',
-          publishedAt: h.created_at || new Date().toISOString(),
-          sources: [
-            { title: 'Artículo / Fuente original', url },
-            {
-              title: 'Debate técnico en Hacker News',
-              url: `https://news.ycombinator.com/item?id=${h.objectID}`,
-            },
-          ],
-        });
+  const risingSince = daysAgoISO(45);
+  const activeSince = daysAgoISO(21);
+  const thirtyDaysAgoUnix = Math.floor((Date.now() - 30 * 86400000) / 1000);
+
+  const items: AITrendItem[] = [];
+
+  // 1. GitHub Emergentes: repos nuevos de IA creados en los últimos 45 días ordenados por estrellas
+  if (category === 'all' || category === 'rising') {
+    try {
+      const q = rawQuery
+        ? `${rawQuery} created:>${risingSince} stars:>20`
+        : `(topic:ai OR topic:llm OR topic:generative-ai) created:>${risingSince} stars:>40`;
+
+      const res = await fetch(
+        `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=6`,
+        { signal: AbortSignal.timeout(6500), headers: ghHeaders }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const repos = Array.isArray(data.items) ? data.items : [];
+        for (const r of repos.slice(0, 5)) {
+          const stars = r.stargazers_count || 0;
+          items.push({
+            id: `gh-rising-${r.id}`,
+            title: r.name,
+            category: 'rising',
+            categoryLabel: 'Emergente',
+            signalLabel: `Nuevo · ★ ${formatCompactCount(stars)}`,
+            summary:
+              r.description ||
+              `Herramienta emergente de IA (${r.language || 'Open Source'}) ganando tracción rápida en GitHub.`,
+            whyItMatters: `Proyecto nuevo creado ${formatRelativeDays(r.created_at)} que ya suma ${formatCompactCount(stars)} estrellas en GitHub.`,
+            howToApply:
+              'Revisa su README y ejemplos para evaluar si resuelve un cuello de botella real en tu flujo o proyectos.',
+            difficulty: 'Intermedio',
+            stars,
+            publishedAt: r.created_at || r.updated_at || new Date().toISOString(),
+            sources: [
+              { title: `GitHub: ${r.full_name}`, url: r.html_url },
+              ...(r.homepage ? [{ title: 'Sitio / Docs oficiales', url: r.homepage }] : []),
+            ],
+          });
+        }
       }
+    } catch {
+      // continuar si GitHub falla
     }
-  } catch {
-    // fallback silencioso
   }
 
-  // Combinar guías base filtradas + tendencias en vivo
-  const baseFiltered = CURATED_BASE_TRENDS.filter((item) => {
-    const matchesCat = category === 'all' || item.category === category;
-    const matchesQuery =
-      !rawQuery ||
-      `${item.title} ${item.summary} ${item.categoryLabel}`
-        .toLowerCase()
-        .includes(rawQuery.toLowerCase());
-    return matchesCat && matchesQuery;
-  });
+  // 2. GitHub Tendencia Consolidada: repos de IA con movimiento reciente (últimos 21 días) y alta tracción
+  if (category === 'all' || category === 'github') {
+    try {
+      const q = rawQuery
+        ? `${rawQuery} pushed:>${activeSince} stars:>100`
+        : `(topic:ai OR topic:llm OR topic:artificial-intelligence) pushed:>${activeSince} stars:>300`;
 
-  const combined = [...liveItems, ...baseFiltered];
-  const uniqueById = Array.from(new Map(combined.map((i) => [i.id, i])).values());
+      const res = await fetch(
+        `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=6`,
+        { signal: AbortSignal.timeout(6500), headers: ghHeaders }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const repos = Array.isArray(data.items) ? data.items : [];
+        for (const r of repos.slice(0, 4)) {
+          const stars = r.stargazers_count || 0;
+          items.push({
+            id: `gh-hot-${r.id}`,
+            title: r.name,
+            category: 'github',
+            categoryLabel: 'GitHub Top',
+            signalLabel: `★ ${formatCompactCount(stars)} · activo ${formatRelativeDays(r.pushed_at)}`,
+            summary:
+              r.description ||
+              `Proyecto líder de IA en GitHub (${r.language || 'Open Source'}) con actividad reciente.`,
+            whyItMatters: `Cuenta con ${formatCompactCount(stars)} estrellas y actualizaciones activas (${formatRelativeDays(r.pushed_at)}).`,
+            howToApply:
+              'Explora sus integraciones, arquitectura y documentación oficial para aprender estándares usados hoy en producción.',
+            difficulty: 'Intermedio',
+            stars,
+            publishedAt: r.pushed_at || r.updated_at || new Date().toISOString(),
+            sources: [
+              { title: `GitHub: ${r.full_name}`, url: r.html_url },
+              ...(r.homepage ? [{ title: 'Sitio / Docs oficiales', url: r.homepage }] : []),
+            ],
+          });
+        }
+      }
+    } catch {
+      // continuar si GitHub falla
+    }
+  }
 
-  // Si hay GEMINI_API_KEY y una búsqueda personalizada, pedir a Gemini enriquecer una ficha exacta del tema
+  // 3. Hacker News: historias reales de los últimos 30 días con más de 50 votos
+  if (category === 'all' || category === 'community') {
+    try {
+      const hnQuery = rawQuery || 'AI OR LLM';
+      const numericFilters = `created_at_i>${thirtyDaysAgoUnix},points>50`;
+      const hnRes = await fetch(
+        `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(hnQuery)}&tags=story&numericFilters=${encodeURIComponent(numericFilters)}&hitsPerPage=8`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (hnRes.ok) {
+        const hnData = await hnRes.json();
+        const hits = Array.isArray(hnData.hits) ? hnData.hits : [];
+        const sortedHits = hits
+          .filter((h: any) => Boolean(h.title))
+          .sort((a: any, b: any) => (b.points || 0) - (a.points || 0));
+
+        for (const h of sortedHits.slice(0, 5)) {
+          const points = h.points || 0;
+          const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
+          items.push({
+            id: `hn-trend-${h.objectID}`,
+            title: h.title,
+            category: 'community',
+            categoryLabel: 'Comunidad HN',
+            signalLabel: `▲ ${points} votos · ${formatRelativeDays(h.created_at)}`,
+            summary: `Tendencia destacada en Hacker News (${points} votos, ${h.num_comments || 0} comentarios) publicada ${formatRelativeDays(h.created_at)}.`,
+            whyItMatters: `Superó los ${points} votos en menos de 30 días, señal de fuerte interés real de desarrolladores e ingenieros.`,
+            howToApply:
+              'Lee el resumen en español y revisa la fuente original para ver si esta novedad aporta valor a tu forma de trabajar.',
+            difficulty: 'Intermedio',
+            points,
+            publishedAt: h.created_at || new Date().toISOString(),
+            sources: [
+              { title: 'Fuente / Artículo original', url },
+              {
+                title: `Debate en Hacker News (${h.num_comments || 0} comentarios)`,
+                url: `https://news.ycombinator.com/item?id=${h.objectID}`,
+              },
+            ],
+          });
+        }
+      }
+    } catch {
+      // continuar si HN falla
+    }
+  }
+
+  // Si hay GEMINI_API_KEY y una búsqueda libre del usuario, enriquecer con una ficha directa en español
   const ai = getGeminiClient();
   if (ai && rawQuery) {
     try {
-      const prompt = `Eres un curador experto en tendencias de IA. El usuario busca aprender sobre: "${rawQuery}".
-Devuelve ÚNICAMENTE JSON válido con:
+      const prompt = `El usuario busca aprender sobre esta tendencia o herramienta de IA: "${rawQuery}".
+Devuelve ÚNICAMENTE JSON válido en español:
 {
   "title": "título claro en español",
-  "category": "mcp|skills|agents|connectors|models",
   "summary": "explicación clara en 2 frases",
-  "whyItMatters": "por qué es tendencia y qué problema resuelve",
-  "howToApply": "cómo aplicarlo de forma práctica en proyectos web o flujos con agentes",
+  "whyItMatters": "por qué es relevante hoy en el ecosistema de IA",
+  "howToApply": "cómo probarlo o aplicarlo en proyectos reales",
   "difficulty": "Básico|Intermedio|Avanzado",
   "sources": [{"title": "...", "url": "https://..."}]
 }`;
@@ -1330,16 +1275,15 @@ Devuelve ÚNICAMENTE JSON válido con:
       });
       if (res.text) {
         const parsed = JSON.parse(res.text);
-        const cat: Exclude<AITrendCategory, 'all'> =
-          parsed.category && parsed.category in TREND_CATEGORY_LABELS ? parsed.category : 'agents';
-        uniqueById.unshift({
-          id: `gemini-trend-${Date.now()}`,
+        items.unshift({
+          id: `custom-trend-${Date.now()}`,
           title: parsed.title || rawQuery,
-          category: cat,
-          categoryLabel: TREND_CATEGORY_LABELS[cat],
-          summary: parsed.summary || `Guía curada por IA sobre ${rawQuery}.`,
-          whyItMatters: parsed.whyItMatters || 'Tecnología relevante en el ecosistema actual de IA.',
-          howToApply: parsed.howToApply || 'Intégralo paso a paso mediante pruebas en un proyecto piloto.',
+          category: 'custom',
+          categoryLabel: 'Búsqueda IA',
+          signalLabel: 'Curado por Gemini',
+          summary: parsed.summary || `Guía curada sobre ${rawQuery}.`,
+          whyItMatters: parsed.whyItMatters || 'Tema relevante en el ecosistema actual de IA.',
+          howToApply: parsed.howToApply || 'Pruébalo en un proyecto piloto acotado.',
           difficulty:
             parsed.difficulty === 'Básico' || parsed.difficulty === 'Avanzado'
               ? parsed.difficulty
@@ -1349,13 +1293,15 @@ Devuelve ÚNICAMENTE JSON válido con:
         });
       }
     } catch {
-      // continuar con resultados obtenidos
+      // continuar con resultados reales
     }
   }
 
+  const uniqueById = Array.from(new Map(items.map((i) => [i.id, i])).values());
+
   return {
-    items: uniqueById.length > 0 ? uniqueById : CURATED_BASE_TRENDS,
-    liveSourcesCount: liveItems.length,
+    items: uniqueById,
+    liveSourcesCount: uniqueById.length,
     searchedAt: new Date().toISOString(),
   };
 }

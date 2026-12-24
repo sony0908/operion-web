@@ -252,18 +252,20 @@ export interface QuizSession {
   evaluation?: QuizEvaluation;
 }
 
-export type AITrendCategory = 'all' | 'mcp' | 'skills' | 'agents' | 'connectors' | 'models';
+export type AITrendCategory = 'all' | 'saved' | 'rising' | 'github' | 'community';
 
 export interface AITrendItem {
   id: string;
   title: string;
-  category: Exclude<AITrendCategory, 'all'>;
+  category: 'rising' | 'github' | 'community' | 'custom';
   categoryLabel: string;
+  signalLabel: string;
   summary: string;
   whyItMatters: string;
   howToApply: string;
   difficulty: 'Básico' | 'Intermedio' | 'Avanzado';
   stars?: number;
+  points?: number;
   publishedAt: string;
   sources: Array<{ title: string; url: string }>;
 }
