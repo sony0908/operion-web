@@ -1126,7 +1126,7 @@ export async function searchAITrends(options?: {
     try {
       const q = rawQuery
         ? `${rawQuery} created:>${risingSince} stars:>20`
-        : `(topic:ai OR topic:llm OR topic:generative-ai) created:>${risingSince} stars:>40`;
+        : `topic:ai created:>${risingSince} stars:>30`;
 
       const res = await fetch(
         `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=6`,
@@ -1137,6 +1137,7 @@ export async function searchAITrends(options?: {
         const repos = Array.isArray(data.items) ? data.items : [];
         for (const r of repos.slice(0, 5)) {
           const stars = r.stargazers_count || 0;
+          const topicsList = Array.isArray(r.topics) ? r.topics.slice(0, 4).join(', ') : '';
           items.push({
             id: `gh-rising-${r.id}`,
             title: r.name,
@@ -1145,10 +1146,10 @@ export async function searchAITrends(options?: {
             signalLabel: `Nuevo · ★ ${formatCompactCount(stars)}`,
             summary:
               r.description ||
-              `Herramienta emergente de IA (${r.language || 'Open Source'}) ganando tracción rápida en GitHub.`,
-            whyItMatters: `Proyecto nuevo creado ${formatRelativeDays(r.created_at)} que ya suma ${formatCompactCount(stars)} estrellas en GitHub.`,
+              `Repositorio de IA en ${r.language || 'Open Source'}${topicsList ? ` (${topicsList})` : ''}.`,
+            whyItMatters: `Creado ${formatRelativeDays(r.created_at)} en ${r.language || 'Open Source'} (${formatCompactCount(stars)} ★)${topicsList ? ` · Temas: ${topicsList}` : ''}.`,
             howToApply:
-              'Revisa su README y ejemplos para evaluar si resuelve un cuello de botella real en tu flujo o proyectos.',
+              'Revisa su README y ejemplos en GitHub para evaluar si aporta a tu flujo o proyectos.',
             difficulty: 'Intermedio',
             stars,
             publishedAt: r.created_at || r.updated_at || new Date().toISOString(),
@@ -1169,7 +1170,7 @@ export async function searchAITrends(options?: {
     try {
       const q = rawQuery
         ? `${rawQuery} pushed:>${activeSince} stars:>100`
-        : `(topic:ai OR topic:llm OR topic:artificial-intelligence) pushed:>${activeSince} stars:>300`;
+        : `topic:llm pushed:>${activeSince} stars:>300`;
 
       const res = await fetch(
         `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=6`,
@@ -1178,8 +1179,9 @@ export async function searchAITrends(options?: {
       if (res.ok) {
         const data = await res.json();
         const repos = Array.isArray(data.items) ? data.items : [];
-        for (const r of repos.slice(0, 4)) {
+        for (const r of repos.slice(0, 5)) {
           const stars = r.stargazers_count || 0;
+          const topicsList = Array.isArray(r.topics) ? r.topics.slice(0, 4).join(', ') : '';
           items.push({
             id: `gh-hot-${r.id}`,
             title: r.name,
@@ -1188,10 +1190,10 @@ export async function searchAITrends(options?: {
             signalLabel: `★ ${formatCompactCount(stars)} · activo ${formatRelativeDays(r.pushed_at)}`,
             summary:
               r.description ||
-              `Proyecto líder de IA en GitHub (${r.language || 'Open Source'}) con actividad reciente.`,
-            whyItMatters: `Cuenta con ${formatCompactCount(stars)} estrellas y actualizaciones activas (${formatRelativeDays(r.pushed_at)}).`,
+              `Proyecto líder de IA en ${r.language || 'Open Source'}${topicsList ? ` (${topicsList})` : ''}.`,
+            whyItMatters: `Lenguaje principal: ${r.language || 'Multi'} · ${formatCompactCount(stars)} ★ · Último push ${formatRelativeDays(r.pushed_at)}${topicsList ? ` · ${topicsList}` : ''}.`,
             howToApply:
-              'Explora sus integraciones, arquitectura y documentación oficial para aprender estándares usados hoy en producción.',
+              'Explora su repositorio y documentación oficial para ver cómo se integra en producción.',
             difficulty: 'Intermedio',
             stars,
             publishedAt: r.pushed_at || r.updated_at || new Date().toISOString(),
@@ -1511,26 +1513,119 @@ Devuelve ÚNICAMENTE JSON válido:
   };
 }
 
+async function extractRealSourceContext(trend: AITrendItem): Promise<string> {
+  const primaryUrl = trend.sources?.[0]?.url || '';
+  const chunks: string[] = [];
+
+  // 1. Si es un repositorio de GitHub, leer su README real
+  const ghMatch = primaryUrl.match(/github\.com\/([^/]+\/[^/]+)/i);
+  if (ghMatch) {
+    try {
+      const ghHeaders: Record<string, string> = {
+        'User-Agent': 'OPERION-App-v2',
+        Accept: 'application/vnd.github.raw+json',
+      };
+      const token = process.env.GITHUB_TOKEN;
+      if (token && !token.includes('tu_token')) {
+        ghHeaders['Authorization'] = `Bearer ${token}`;
+      }
+      const readmeRes = await fetch(`https://api.github.com/repos/${ghMatch[1]}/readme`, {
+        signal: AbortSignal.timeout(4500),
+        headers: ghHeaders,
+      });
+      if (readmeRes.ok) {
+        const raw = await readmeRes.text();
+        const cleaned = raw
+          .replace(/!\[.*?\]\(.*?\)/g, '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 1800);
+        if (cleaned.length > 40) chunks.push(cleaned);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 2. Si es una noticia de Hacker News, consultar el texto/primer comentario en Algolia
+  if (trend.id.startsWith('hn-trend-')) {
+    const objectId = trend.id.replace('hn-trend-', '');
+    try {
+      const itemRes = await fetch(`https://hn.algolia.com/api/v1/items/${objectId}`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (itemRes.ok) {
+        const itemData = await itemRes.json();
+        if (itemData.text) {
+          const cleanText = String(itemData.text)
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 900);
+          if (cleanText) chunks.push(cleanText);
+        }
+        const firstComment = itemData.children?.find((c: any) => c?.text)?.text;
+        if (firstComment) {
+          const cleanComment = String(firstComment)
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 700);
+          if (cleanComment) chunks.push(`Comentario destacado: ${cleanComment}`);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3. Intentar leer <meta description> del artículo original (si es web pública)
+  if (primaryUrl && !ghMatch && primaryUrl.startsWith('http')) {
+    try {
+      const pageRes = await fetch(primaryUrl, {
+        signal: AbortSignal.timeout(4000),
+        headers: { 'User-Agent': 'OPERION-App-v2' },
+      });
+      if (pageRes.ok) {
+        const html = (await pageRes.text()).slice(0, 25000);
+        const metaDesc =
+          html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+          html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1];
+        if (metaDesc && metaDesc.trim().length > 25) {
+          chunks.unshift(metaDesc.trim());
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return chunks.join('\n\n').slice(0, 2200);
+}
+
 export async function summarizeTrendInSpanish(trend: AITrendItem): Promise<{
   summaryEs: string;
   keyPointsEs: string[];
 }> {
+  const realContext = await extractRealSourceContext(trend);
   const ai = getGeminiClient();
 
   if (ai) {
     try {
-      const prompt = `Resume y explica SIEMPRE EN ESPAÑOL CLARO (aunque el título o descripción original esté en inglés) esta novedad o herramienta de IA para alguien que quiere entender rápido qué es y si le sirve.
+      const prompt = `Eres un ingeniero senior explicando una novedad técnica de IA SIEMPRE EN ESPAÑOL CLARO Y CONCRETO.
+PROHIBIDO hablar de "cuántas estrellas o votos tiene" o escribir frases genéricas vacías. Explica EXACTAMENTE qué hace esta herramienta/noticia, qué problema técnico resuelve y cómo funciona según el contenido real.
+
 Devuelve ÚNICAMENTE JSON válido:
 {
-  "summaryEs": "párrafo claro en español (3 a 4 líneas) explicando qué es esta tecnología/tendencia en palabras simples",
-  "keyPointsEs": ["punto clave 1 en español", "punto clave 2 en español", "punto clave 3 en español"]
+  "summaryEs": "párrafo técnico claro en español (3 a 5 líneas) explicando concretamente de qué trata este tema/proyecto",
+  "keyPointsEs": ["punto técnico concreto 1 en español", "punto técnico concreto 2 en español", "punto técnico concreto 3 en español"]
 }
 
 TÍTULO: ${trend.title}
-CATEGORÍA: ${trend.categoryLabel}
-DESCRIPCIÓN ORIGINAL: ${trend.summary}
-POR QUÉ IMPORTA: ${trend.whyItMatters}
-CÓMO APLICARLO: ${trend.howToApply}`;
+DESCRIPCIÓN: ${trend.summary}
+CONTENIDO REAL EXTRAÍDO DE LA FUENTE:
+${realContext || 'Sin extracto adicional; analiza técnicamente el título y la descripción.'}`;
 
       const res = await ai.models.generateContent({
         model: getGeminiModel(),
@@ -1548,26 +1643,29 @@ CÓMO APLICARLO: ${trend.howToApply}`;
         }
       }
     } catch {
-      // fallback en español
+      // fallback técnico
     }
   }
 
-  // Fallback estructurado completamente en español
-  const isGitHub = trend.id.startsWith('gh-trend-');
-  const isHN = trend.id.startsWith('hn-trend-');
-
-  const summaryEs = isGitHub
-    ? `Este proyecto destacado en GitHub forma parte de la tendencia actual en ${trend.categoryLabel}. Sirve como referencia práctica para ver cómo se implementan herramientas reales de IA en código abierto (${trend.stars || 0} estrellas).`
-    : isHN
-    ? `Esta publicación en tendencia de la comunidad técnica aborda avances recientes en ${trend.categoryLabel}. Permite entender qué están adoptando y debatiendo hoy los equipos que construyen con IA.`
-    : trend.summary;
+  // Fallback técnico real usando el contenido extraído de la fuente (sin relleno genérico de estrellas)
+  if (realContext) {
+    const cleanExcerpt = realContext.slice(0, 520).trim();
+    return {
+      summaryEs: `Extracto técnico de la fuente sobre "${trend.title}": ${cleanExcerpt}${
+        realContext.length > 520 ? '…' : ''
+      }`,
+      keyPointsEs: [
+        'Para traducir y sintetizar automáticamente este extracto completo al español, configura GEMINI_API_KEY en Vercel.',
+        'Puedes abrir la fuente original directamente con el botón de abajo para leer el artículo/README completo.',
+      ],
+    };
+  }
 
   return {
-    summaryEs,
+    summaryEs: `${trend.title}: ${trend.summary}`,
     keyPointsEs: [
-      `Categoría: ${trend.categoryLabel} (nivel ${trend.difficulty}).`,
-      trend.whyItMatters,
-      trend.howToApply,
+      'Abre el enlace de la noticia/repositorio para ver el detalle técnico completo.',
+      'Configura GEMINI_API_KEY en Vercel para que Gemini lea y resuma automáticamente cada artículo en español.',
     ],
   };
 }

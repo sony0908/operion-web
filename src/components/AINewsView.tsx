@@ -727,9 +727,22 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
                   <p className="text-xs text-[#607083] m-0 line-clamp-3">{item.summary}</p>
                 </div>
 
-                <div className="pt-2 border-t border-[#eef1f4] flex items-center justify-between text-[11px] font-bold text-[#078e85]">
+                <div className="pt-2 border-t border-[#eef1f4] flex items-center justify-between gap-2 text-[11px] font-bold text-[#078e85]">
                   <span>{typeof mastery === 'number' ? `Dominio ${mastery}%` : 'Abrir ficha en español'}</span>
-                  <span>{item.sources.length} fuentes →</span>
+                  {item.sources[0]?.url ? (
+                    <a
+                      href={item.sources[0].url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#e6f8f4] hover:bg-[#d2f3eb] px-2 py-0.5 text-[11px] font-bold text-[#078e85] no-underline"
+                    >
+                      Ver fuente
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span>{item.sources.length} fuentes →</span>
+                  )}
                 </div>
               </div>
             );
