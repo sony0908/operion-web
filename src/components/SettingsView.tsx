@@ -1,15 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Database, Github, Loader2, RefreshCw, Sparkles, BookOpen } from 'lucide-react';
+import { CheckCircle2, Clock, Database, Github, Loader2, Moon, RefreshCw, Sparkles, Sun, BookOpen } from 'lucide-react';
 import type { ActivityLog, ShiftCycle, ShiftSettings } from '../types';
 
 interface SettingsViewProps {
   shiftSettings: ShiftSettings;
+  theme: 'light' | 'dark';
+  onChangeTheme: (next: 'light' | 'dark') => void;
   onUpdateShiftSettings: (next: ShiftSettings) => void;
   onNotify: (msg: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   shiftSettings,
+  theme,
+  onChangeTheme,
   onUpdateShiftSettings,
   onNotify,
 }) => {
@@ -67,7 +71,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <section className="mx-auto max-w-[1230px] px-5 sm:px-10 py-8 sm:py-10 space-y-6">
+    <section className="mx-auto max-w-[1230px] px-4 sm:px-10 py-6 sm:py-10 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[10px] font-bold tracking-[1.25px] uppercase text-[#91a0b0] mb-1">
@@ -85,6 +89,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'operion-spinner' : ''}`} />
           Actualizar estado
         </button>
+      </div>
+
+      {/* Apariencia: Modo Claro / Modo Oscuro opcional */}
+      <div className="rounded-[14px] bg-white border border-[#e7ecf1] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-[#e6f8f4] text-[#078e85] grid place-items-center shrink-0">
+            {theme === 'dark' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+          </span>
+          <div>
+            <h2 className="text-base font-bold text-[#172334] m-0">Apariencia de la plataforma</h2>
+            <p className="text-xs text-[#6f7f90] m-0">
+              Cambia entre el modo claro clásico y el modo oscuro en toda la app.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 bg-[#f2f5f7] p-1 rounded-xl border border-[#e7ecf1]">
+          <button
+            type="button"
+            onClick={() => {
+              onChangeTheme('light');
+              onNotify('Modo claro activado.');
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+              theme === 'light'
+                ? 'bg-[#13b8a6] text-white shadow-xs'
+                : 'text-[#6f7f90] hover:text-[#172334]'
+            }`}
+          >
+            <Sun className="w-3.5 h-3.5" />
+            Claro
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onChangeTheme('dark');
+              onNotify('Modo oscuro activado.');
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+              theme === 'dark'
+                ? 'bg-[#13b8a6] text-white shadow-xs'
+                : 'text-[#6f7f90] hover:text-[#172334]'
+            }`}
+          >
+            <Moon className="w-3.5 h-3.5" />
+            Oscuro
+          </button>
+        </div>
       </div>
 
       {/* Tarjetas de estado de integraciones (sin Google Cloud Enterprise) */}

@@ -29,15 +29,34 @@ import { AILearningView } from './components/AILearningView';
 import { UserStudyView } from './components/UserStudyView';
 import { SettingsView } from './components/SettingsView';
 import { FirebaseQuotaBar } from './components/FirebaseQuotaBar';
+import { OperionLogo } from './components/OperionLogo';
 
 type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'settings';
 
 const AI_LEARNING_STORAGE_KEY = 'operion-ai-learning-v1';
 const STUDY_MASTERY_STORAGE_KEY = 'operion-study-mastery-v1';
+const THEME_STORAGE_KEY = 'operion-theme-v1';
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark-theme', isDark);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   // Estado local del calendario de turnos 2x2 (compatible con operion-app)
   const [calendarState, setCalendarState] = useState(() => loadCalendarState());
@@ -397,10 +416,11 @@ export default function App() {
             onClick={() => setActiveView('home')}
             className="flex items-center gap-2 bg-transparent border-0 p-0 cursor-pointer"
           >
-            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-[9px] grid place-items-center text-white font-display font-bold text-base sm:text-lg bg-gradient-to-br from-[#16c5b2] to-[#078f86]">
-              O
-            </span>
-            <span className="font-display font-bold text-xl sm:text-2xl tracking-[-1px] text-[#172334]">
+            <OperionLogo
+              className="w-8 h-8 sm:w-9 sm:h-9 shrink-0"
+              variant={theme === 'dark' ? 'dark' : 'light'}
+            />
+            <span className="font-display font-bold text-xl sm:text-2xl tracking-[-0.5px] text-[#172334]">
               operion
             </span>
           </button>
@@ -430,10 +450,8 @@ export default function App() {
       >
         <div className="flex items-center justify-between pb-7">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-[10px] grid place-items-center text-white font-display font-bold text-lg bg-gradient-to-br from-[#16c5b2] to-[#078f86]">
-              O
-            </span>
-            <span className="font-display font-bold text-2xl tracking-[-1px] text-white">
+            <OperionLogo className="w-9 h-9 shrink-0" variant="dark" />
+            <span className="font-display font-bold text-2xl tracking-[-0.5px] text-white">
               operion
             </span>
           </div>
@@ -547,6 +565,8 @@ export default function App() {
         {activeView === 'settings' && (
           <SettingsView
             shiftSettings={calendarState.shiftSettings}
+            theme={theme}
+            onChangeTheme={setTheme}
             onUpdateShiftSettings={handleUpdateShiftSettings}
             onNotify={showToast}
           />

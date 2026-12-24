@@ -148,3 +148,129 @@ h1, h2, h3, .font-display {
 .operion-spinner {
   animation: operion-spin 0.85s linear infinite;
 }
+
+/* =========================================================
+   MODO OSCURO OPCIONAL (activado desde Ajustes)
+   ========================================================= */
+html.dark-theme {
+  --ink: #edf4f8;
+  --muted: #8fa3b8;
+  --line: #1f3248;
+  --canvas: #0b1420;
+  --white: #111e2e;
+  color-scheme: dark;
+}
+
+html.dark-theme body {
+  background: #0b1420;
+  color: #edf4f8;
+}
+
+html.dark-theme .bg-\[\#f6f8fa\],
+html.dark-theme .bg-\[\#fafcfd\],
+html.dark-theme .bg-\[\#f2f5f7\],
+html.dark-theme .bg-\[\#f1f4f6\] {
+  background-color: #0e1927 !important;
+}
+
+html.dark-theme .bg-white,
+html.dark-theme .bg-white\/95,
+html.dark-theme .bg-white\/90 {
+  background-color: #111e2e !important;
+}
+
+html.dark-theme .bg-\[\#f4fdfb\],
+html.dark-theme .bg-\[\#e6f8f4\],
+html.dark-theme .bg-\[\#e3f7f3\],
+html.dark-theme .bg-\[\#edf9f7\] {
+  background-color: rgba(19, 184, 166, 0.14) !important;
+}
+
+html.dark-theme .border-\[\#e7ecf1\],
+html.dark-theme .border-\[\#eef1f4\],
+html.dark-theme .border-\[\#eef2f6\],
+html.dark-theme .border-\[\#dce4ea\] {
+  border-color: #1f3248 !important;
+}
+
+html.dark-theme .border-\[\#b9e7e0\],
+html.dark-theme .border-\[\#c4ede8\] {
+  border-color: rgba(19, 184, 166, 0.35) !important;
+}
+
+html.dark-theme .text-\[\#172334\],
+html.dark-theme .text-\[\#3b4d61\],
+html.dark-theme .text-\[\#435468\],
+html.dark-theme .text-\[\#4b5c6e\],
+html.dark-theme .text-\[\#4c5b6e\] {
+  color: #edf4f8 !important;
+}
+
+html.dark-theme .text-\[\#607083\],
+html.dark-theme .text-\[\#657484\],
+html.dark-theme .text-\[\#6f7f90\],
+html.dark-theme .text-\[\#7e8b9d\],
+html.dark-theme .text-\[\#8997a6\],
+html.dark-theme .text-\[\#91a0b0\],
+html.dark-theme .text-\[\#556577\] {
+  color: #93a7bd !important;
+}
+
+html.dark-theme .text-\[\#078e85\],
+html.dark-theme .text-\[\#07766f\],
+html.dark-theme .text-\[\#07685f\],
+html.dark-theme .text-\[\#0b5d56\] {
+  color: #55dacd !important;
+}
+
+html.dark-theme input,
+html.dark-theme select,
+html.dark-theme textarea {
+  background-color: #0b1420 !important;
+  color: #edf4f8 !important;
+  border-color: #24384f !important;
+}
+
+html.dark-theme .divide-\[\#eef1f4\] > :not(:first-child) {
+  border-color: #1f3248 !important;
+}
+
+/* Calendario en Modo Oscuro */
+html.dark-theme .operion-calendar-full {
+  background: #0e1927;
+}
+
+html.dark-theme .operion-calendar-grid {
+  border-top-color: #1f3248;
+  background: #0b1420;
+}
+
+html.dark-theme .operion-calendar-day {
+  border-right-color: #1f3248;
+  border-bottom-color: #1f3248;
+}
+
+html.dark-theme .operion-calendar-day.rest-day {
+  background: #132234;
+  color: #e2ecf5;
+}
+
+html.dark-theme .operion-calendar-day.work-day {
+  background: #103b3e;
+  color: #7bf0e2;
+}
+
+html.dark-theme .operion-calendar-day.muted-day {
+  background: rgba(19, 34, 52, 0.34);
+  color: rgba(147, 167, 189, 0.35);
+}
+
+html.dark-theme .operion-calendar-day.muted-day.work-day {
+  background: rgba(19, 184, 166, 0.08);
+  color: rgba(123, 240, 226, 0.32);
+}
+
+html.dark-theme .operion-calendar-day.selected-day {
+  outline-color: #55dacd;
+}
+
