@@ -1565,3 +1565,65 @@ Devuelve ÚNICAMENTE JSON válido:
   };
 }
 
+export async function summarizeTrendInSpanish(trend: AITrendItem): Promise<{
+  summaryEs: string;
+  keyPointsEs: string[];
+}> {
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const prompt = `Resume y explica SIEMPRE EN ESPAÑOL CLARO (aunque el título o descripción original esté en inglés) esta novedad o herramienta de IA para alguien que quiere entender rápido qué es y si le sirve.
+Devuelve ÚNICAMENTE JSON válido:
+{
+  "summaryEs": "párrafo claro en español (3 a 4 líneas) explicando qué es esta tecnología/tendencia en palabras simples",
+  "keyPointsEs": ["punto clave 1 en español", "punto clave 2 en español", "punto clave 3 en español"]
+}
+
+TÍTULO: ${trend.title}
+CATEGORÍA: ${trend.categoryLabel}
+DESCRIPCIÓN ORIGINAL: ${trend.summary}
+POR QUÉ IMPORTA: ${trend.whyItMatters}
+CÓMO APLICARLO: ${trend.howToApply}`;
+
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        if (parsed.summaryEs) {
+          return {
+            summaryEs: parsed.summaryEs,
+            keyPointsEs: Array.isArray(parsed.keyPointsEs) ? parsed.keyPointsEs : [],
+          };
+        }
+      }
+    } catch {
+      // fallback en español
+    }
+  }
+
+  // Fallback estructurado completamente en español
+  const isGitHub = trend.id.startsWith('gh-trend-');
+  const isHN = trend.id.startsWith('hn-trend-');
+
+  const summaryEs = isGitHub
+    ? `Este proyecto destacado en GitHub forma parte de la tendencia actual en ${trend.categoryLabel}. Sirve como referencia práctica para ver cómo se implementan herramientas reales de IA en código abierto (${trend.stars || 0} estrellas).`
+    : isHN
+    ? `Esta publicación en tendencia de la comunidad técnica aborda avances recientes en ${trend.categoryLabel}. Permite entender qué están adoptando y debatiendo hoy los equipos que construyen con IA.`
+    : trend.summary;
+
+  return {
+    summaryEs,
+    keyPointsEs: [
+      `Categoría: ${trend.categoryLabel} (nivel ${trend.difficulty}).`,
+      trend.whyItMatters,
+      trend.howToApply,
+    ],
+  };
+}
+
+

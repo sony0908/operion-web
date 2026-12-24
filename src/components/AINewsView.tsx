@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -43,6 +43,12 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
   const [searchStage, setSearchStage] = useState('');
 
   const [selectedTrend, setSelectedTrend] = useState<AITrendItem | null>(null);
+  const [summariesByTrend, setSummariesByTrend] = useState<
+    Record<string, { summaryEs: string; keyPointsEs: string[] }>
+  >({});
+  const [loadingSummary, setLoadingSummary] = useState(false);
+  const detailRef = useRef<HTMLDivElement | null>(null);
+
   const [studyBundle, setStudyBundle] = useState<StudyBundle | null>(null);
   const [loadingStudy, setLoadingStudy] = useState(false);
 
@@ -50,6 +56,26 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [evaluatingQuiz, setEvaluatingQuiz] = useState(false);
+
+  const fetchSpanishSummary = async (trend: AITrendItem) => {
+    if (summariesByTrend[trend.id]) return;
+    setLoadingSummary(true);
+    try {
+      const res = await fetch('/api/v1/ai-trends/summarize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trend }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setSummariesByTrend((prev) => ({ ...prev, [trend.id]: data.data }));
+      }
+    } catch {
+      // mantiene resumen base
+    } finally {
+      setLoadingSummary(false);
+    }
+  };
 
   const runTrendSearch = async (cat: AITrendCategory = category, query: string = searchQuery) => {
     setLoadingTrends(true);
@@ -70,9 +96,12 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
         setTrends(items);
         setLiveCount(data.data.liveSourcesCount || 0);
         if (items.length > 0) {
-          setSelectedTrend((prev) =>
-            prev && items.some((i) => i.id === prev.id) ? prev : items[0]
-          );
+          const nextSelected =
+            selectedTrend && items.some((i) => i.id === selectedTrend.id)
+              ? selectedTrend
+              : items[0];
+          setSelectedTrend(nextSelected);
+          fetchSpanishSummary(nextSelected);
         }
       } else {
         onNotify(data.error || 'No se pudieron cargar las tendencias de IA.');
@@ -94,6 +123,10 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
     setStudyBundle(null);
     setQuiz(null);
     setAnswers({});
+    fetchSpanishSummary(trend);
+    setTimeout(() => {
+      detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const handleGenerateStudy = async () => {
@@ -338,8 +371,8 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
 
       {/* Espacio de estudio de la tendencia seleccionada (estilo Aprendizaje) */}
       {selectedTrend && (
-        <div className="space-y-5">
-          {/* Detalle + Guía para NotebookLM */}
+        <div ref={detailRef} className="space-y-5 scroll-mt-20">
+          {/* Detalle + Resumen en español + Guía para NotebookLM */}
           <div className="rounded-[14px] bg-white border border-[#e7ecf1] p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
@@ -364,6 +397,34 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
                 )}
                 {loadingStudy ? 'Preparando guía...' : 'Preparar guía para NotebookLM'}
               </button>
+            </div>
+
+            {/* Resumen en español al hacer clic en la tarjeta */}
+            <div className="rounded-xl bg-[#f4fdfb] border border-[#b9e7e0] p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#078e85] m-0">
+                  RESUMEN EN ESPAÑOL
+                </p>
+                {loadingSummary && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#078e85]">
+                    <Loader2 className="w-3.5 h-3.5 operion-spinner" />
+                    Resumiendo...
+                  </span>
+                )}
+              </div>
+
+              <p className="text-xs sm:text-sm text-[#172334] leading-relaxed m-0">
+                {summariesByTrend[selectedTrend.id]?.summaryEs || selectedTrend.summary}
+              </p>
+
+              {summariesByTrend[selectedTrend.id]?.keyPointsEs &&
+                summariesByTrend[selectedTrend.id].keyPointsEs.length > 0 && (
+                  <ul className="m-0 pl-4 space-y-1 text-xs text-[#3b4d61] pt-1">
+                    {summariesByTrend[selectedTrend.id].keyPointsEs.map((pt, i) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

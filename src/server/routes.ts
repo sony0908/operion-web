@@ -24,6 +24,7 @@ import {
   searchAITrends,
   generateTrendStudyBundle,
   generateTrendQuiz,
+  summarizeTrendInSpanish,
 } from './aiAnalysis.js';
 
 export const apiRouter = Router();
@@ -421,6 +422,19 @@ apiRouter.post('/ai-trends/quiz', async (req: Request, res: Response) => {
     }
     const quiz = await generateTrendQuiz(trend, study_bundle);
     res.json({ success: true, data: quiz });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+apiRouter.post('/ai-trends/summarize', async (req: Request, res: Response) => {
+  try {
+    const { trend } = req.body || {};
+    if (!trend) {
+      return res.status(400).json({ success: false, error: 'trend es requerido' });
+    }
+    const summary = await summarizeTrendInSpanish(trend);
+    res.json({ success: true, data: summary });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
