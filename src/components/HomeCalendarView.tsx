@@ -18,6 +18,7 @@ import type {
   PersonalReminder,
   PersonalTask,
   ShiftCycle,
+  ShiftOverrideType,
   ShiftSettings,
 } from '../types';
 import {
@@ -35,6 +36,8 @@ interface HomeCalendarViewProps {
   tasks: PersonalTask[];
   reminders: PersonalReminder[];
   dayEntries: DayEntry[];
+  shiftOverrides: Record<string, ShiftOverrideType>;
+  onSetShiftOverride: (date: string, override: ShiftOverrideType | null) => void;
   onUpdateShiftSettings: (next: ShiftSettings) => void;
   onAddDayEntry: (entry: {
     date: string;
@@ -90,6 +93,8 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   tasks,
   reminders,
   dayEntries,
+  shiftOverrides,
+  onSetShiftOverride,
   onUpdateShiftSettings,
   onAddDayEntry,
   onToggleDayEntry,
@@ -130,6 +135,7 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
       const inMonth = date.getMonth() === displayedMonth.getMonth();
       const shift = shiftForDate(iso, shiftSettings);
       const working = isWorkShift(iso, shiftSettings);
+      const override = shiftOverrides[iso] || null;
 
       const matchedEntries = dayEntries.filter((e) => e.date === iso && !e.done);
       const matchedReminders = reminders.filter((r) => dateKeyFromDateTime(r.when) === iso);
@@ -159,11 +165,12 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         inMonth,
         shift,
         working,
+        override,
         isToday: iso === today,
         events: previewItems,
       };
     });
-  }, [displayedMonth, shiftSettings, tasks, reminders, dayEntries, today]);
+  }, [displayedMonth, shiftSettings, shiftOverrides, tasks, reminders, dayEntries, today]);
 
   const openDayPanel = (iso: string, defaultType: DayEntryType = 'note') => {
     setSelectedDate(iso);
@@ -218,13 +225,14 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
     });
     const shift = shiftForDate(selectedDate, shiftSettings);
     const working = isWorkShift(selectedDate, shiftSettings);
+    const override = shiftOverrides[selectedDate] || null;
 
     const entries = dayEntries.filter((e) => e.date === selectedDate);
     const dayTasks = tasks.filter((t) => t.due === selectedDate);
     const dayReminders = reminders.filter((r) => dateKeyFromDateTime(r.when) === selectedDate);
 
-    return { fullLabel, shift, working, entries, dayTasks, dayReminders };
-  }, [selectedDate, shiftSettings, dayEntries, tasks, reminders]);
+    return { fullLabel, shift, working, override, entries, dayTasks, dayReminders };
+  }, [selectedDate, shiftSettings, shiftOverrides, dayEntries, tasks, reminders]);
 
   return (
     <section className="w-full flex flex-col">
@@ -299,16 +307,38 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         <div className="operion-calendar-grid">
           {calendarDays.map((day) => {
             const isSelected = selectedDate === day.iso;
+            const overrideClass = day.override
+              ? `override-${day.override}`
+              : day.working
+              ? 'work-day'
+              : 'rest-day';
+
+            const overrideTag =
+              day.override === 'extra'
+                ? 'EXTRA'
+                : day.override === 'swap'
+                ? 'CAMBIO'
+                : day.override === 'off'
+                ? 'SACADO'
+                : null;
+
             return (
               <button
                 key={day.iso}
                 type="button"
                 onClick={() => openDayPanel(day.iso)}
-                className={`operion-calendar-day ${day.inMonth ? '' : 'muted-day'} ${
-                  day.working ? 'work-day' : 'rest-day'
-                } ${day.isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}`}
+                className={`operion-calendar-day ${day.inMonth ? '' : 'muted-day'} ${overrideClass} ${
+                  day.isToday ? 'today' : ''
+                } ${isSelected ? 'selected-day' : ''}`}
               >
-                <div className="w-full flex items-center justify-end relative z-10">
+                <div className="w-full flex items-center justify-between gap-0.5 relative z-10">
+                  {overrideTag && day.inMonth ? (
+                    <span className="truncate rounded px-1 py-0.5 text-[7px] sm:text-[9px] font-extrabold uppercase tracking-tight bg-black/10">
+                      {overrideTag}
+                    </span>
+                  ) : (
+                    <span />
+                  )}
                   <span
                     className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full grid place-items-center text-[11px] sm:text-sm font-bold shrink-0 ${
                       day.isToday ? 'bg-[#0d9e91] text-white' : ''
@@ -367,11 +397,28 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                 <h2 className="text-lg sm:text-xl font-bold text-[#172334] capitalize mt-0.5 m-0">
                   {selectedDayInfo.fullLabel}
                 </h2>
-                {selectedDayInfo.working && (
-                  <span className="mt-1.5 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#def6f2] text-[#0b5d56]">
-                    {selectedDayInfo.shift}
-                  </span>
-                )}
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {selectedDayInfo.override === 'extra' && (
+                    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#fef3c7] text-[#92400e]">
+                      Turno extra
+                    </span>
+                  )}
+                  {selectedDayInfo.override === 'swap' && (
+                    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#ede9fe] text-[#5b21b6]">
+                      Cambio de turno
+                    </span>
+                  )}
+                  {selectedDayInfo.override === 'off' && (
+                    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#f1f5f9] text-[#475569]">
+                      Turno sacado (Libre)
+                    </span>
+                  )}
+                  {!selectedDayInfo.override && selectedDayInfo.working && (
+                    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[#def6f2] text-[#0b5d56]">
+                      {selectedDayInfo.shift}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <button
@@ -382,6 +429,53 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Selector rápido de estado del turno para este día */}
+            <div className="px-5 py-3.5 border-b border-[#eef1f4] space-y-2">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#8997a6] m-0">
+                EDITAR TURNO DE ESTE DÍA
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {[
+                  {
+                    id: null as ShiftOverrideType | null,
+                    label: 'Normal (2×2)',
+                    activeClass: 'bg-[#13b8a6] text-white border-[#13b8a6]',
+                  },
+                  {
+                    id: 'off' as ShiftOverrideType,
+                    label: 'Sacar turno',
+                    activeClass: 'bg-[#475569] text-white border-[#475569]',
+                  },
+                  {
+                    id: 'swap' as ShiftOverrideType,
+                    label: 'Cambio turno',
+                    activeClass: 'bg-[#7c3aed] text-white border-[#7c3aed]',
+                  },
+                  {
+                    id: 'extra' as ShiftOverrideType,
+                    label: 'Turno extra',
+                    activeClass: 'bg-[#d97706] text-white border-[#d97706]',
+                  },
+                ].map((opt) => {
+                  const active = selectedDayInfo.override === opt.id;
+                  return (
+                    <button
+                      key={opt.id || 'normal'}
+                      type="button"
+                      onClick={() => onSetShiftOverride(selectedDate, opt.id)}
+                      className={`rounded-lg px-2.5 py-2 text-[11px] font-bold border transition cursor-pointer text-center ${
+                        active
+                          ? opt.activeClass
+                          : 'bg-[#f6f8fa] text-[#4b5c6e] border-[#dce4ea] hover:border-[#13b8a6]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Cuadro de texto inmediato para ingresar notas, recordatorios, alarmas, tareas */}

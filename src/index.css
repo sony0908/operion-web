@@ -102,8 +102,29 @@ h1, h2, h3, .font-display {
   color: #172334;
 }
 
+.operion-calendar-day.override-extra {
+  background: #fef3c7;
+  color: #78350f;
+  box-shadow: inset 0 3px 0 #f59e0b;
+}
+
+.operion-calendar-day.override-swap {
+  background: #ede9fe;
+  color: #4c1d95;
+  box-shadow: inset 0 3px 0 #8b5cf6;
+}
+
+.operion-calendar-day.override-off {
+  background: #f8fafc;
+  color: #475569;
+  box-shadow: inset 0 3px 0 #94a3b8;
+}
+
 .operion-calendar-day.muted-day,
-.operion-calendar-day.muted-day.work-day {
+.operion-calendar-day.muted-day.work-day,
+.operion-calendar-day.muted-day.override-extra,
+.operion-calendar-day.muted-day.override-swap,
+.operion-calendar-day.muted-day.override-off {
   background: #eef2f6;
   color: #9aa8b8;
   box-shadow: none;
@@ -263,8 +284,29 @@ html.dark-theme .operion-calendar-day.work-day {
   box-shadow: inset 0 3px 0 #14b8a6;
 }
 
+html.dark-theme .operion-calendar-day.override-extra {
+  background: #3d2c12;
+  color: #fde68a;
+  box-shadow: inset 0 3px 0 #f59e0b;
+}
+
+html.dark-theme .operion-calendar-day.override-swap {
+  background: #2c204a;
+  color: #ddd6fe;
+  box-shadow: inset 0 3px 0 #a78bfa;
+}
+
+html.dark-theme .operion-calendar-day.override-off {
+  background: #182536;
+  color: #94a3b8;
+  box-shadow: inset 0 3px 0 #64748b;
+}
+
 html.dark-theme .operion-calendar-day.muted-day,
-html.dark-theme .operion-calendar-day.muted-day.work-day {
+html.dark-theme .operion-calendar-day.muted-day.work-day,
+html.dark-theme .operion-calendar-day.muted-day.override-extra,
+html.dark-theme .operion-calendar-day.muted-day.override-swap,
+html.dark-theme .operion-calendar-day.muted-day.override-off {
   background: #09111b;
   color: #4b5e75;
   box-shadow: none;

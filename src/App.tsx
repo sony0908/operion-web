@@ -16,6 +16,7 @@ import type {
   PersonalArea,
   Project,
   RepoReadResult,
+  ShiftOverrideType,
   ShiftSettings,
 } from './types';
 import {
@@ -232,6 +233,24 @@ export default function App() {
 
   const handleUpdateShiftSettings = (next: ShiftSettings) => {
     setCalendarState((prev) => ({ ...prev, shiftSettings: next }));
+  };
+
+  const handleSetShiftOverride = (date: string, override: ShiftOverrideType | null) => {
+    setCalendarState((prev) => {
+      const nextOverrides = { ...(prev.shiftOverrides || {}) };
+      if (override === null) {
+        delete nextOverrides[date];
+      } else {
+        nextOverrides[date] = override;
+      }
+      return { ...prev, shiftOverrides: nextOverrides };
+    });
+    const labels: Record<string, string> = {
+      off: 'Día marcado como turno sacado (libre).',
+      swap: 'Día marcado como cambio de turno.',
+      extra: 'Día marcado como turno extra.',
+    };
+    showToast(override ? labels[override] : 'Día restaurado al ciclo 2×2 normal.');
   };
 
   const handleAddDayEntry = (entry: {
@@ -512,6 +531,8 @@ export default function App() {
             tasks={calendarState.tasks}
             reminders={calendarState.reminders}
             dayEntries={calendarState.dayEntries}
+            shiftOverrides={calendarState.shiftOverrides}
+            onSetShiftOverride={handleSetShiftOverride}
             onUpdateShiftSettings={handleUpdateShiftSettings}
             onAddDayEntry={handleAddDayEntry}
             onToggleDayEntry={handleToggleDayEntry}

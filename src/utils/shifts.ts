@@ -1,4 +1,12 @@
-import type { DayEntry, PersonalArea, PersonalReminder, PersonalTask, ShiftCycle, ShiftSettings } from '../types';
+import type {
+  DayEntry,
+  PersonalArea,
+  PersonalReminder,
+  PersonalTask,
+  ShiftCycle,
+  ShiftOverrideType,
+  ShiftSettings,
+} from '../types';
 
 export const SHIFT_STORE_KEY = 'operion-dashboard-v1';
 
@@ -62,6 +70,7 @@ export interface LocalCalendarState {
   tasks: PersonalTask[];
   reminders: PersonalReminder[];
   dayEntries: DayEntry[];
+  shiftOverrides: Record<string, ShiftOverrideType>;
   shiftSettings: ShiftSettings;
 }
 
@@ -79,6 +88,7 @@ export function getDefaultCalendarState(): LocalCalendarState {
       { id: 11, title: 'Revisar relevo de turno', area: 'work', when: d2.toISOString() },
     ],
     dayEntries: [],
+    shiftOverrides: {},
     shiftSettings: {
       anchorDate: todayISO(),
       anchorCycle: 'day1',
@@ -98,6 +108,8 @@ export function loadCalendarState(): LocalCalendarState {
       tasks: Array.isArray(saved.tasks) ? saved.tasks : defaults.tasks,
       reminders: Array.isArray(saved.reminders) ? saved.reminders : defaults.reminders,
       dayEntries: Array.isArray(saved.dayEntries) ? saved.dayEntries : [],
+      shiftOverrides:
+        saved.shiftOverrides && typeof saved.shiftOverrides === 'object' ? saved.shiftOverrides : {},
       shiftSettings: {
         ...defaults.shiftSettings,
         ...(saved.shiftSettings || {}),
