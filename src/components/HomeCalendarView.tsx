@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlarmClock,
   Bell,
+  CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -125,6 +126,11 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
   const [swapWithDate, setSwapWithDate] = useState('');
   const [swapNote, setSwapNote] = useState('');
   const [linkSwapPartner, setLinkSwapPartner] = useState(true);
+  const [swapPickerOpen, setSwapPickerOpen] = useState(false);
+  const [swapPickerMonth, setSwapPickerMonth] = useState<Date>(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
   // Modal Configurar Ciclo 2x2
   const [cycleModalOpen, setCycleModalOpen] = useState(false);
@@ -135,15 +141,15 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
 
   const today = todayISO();
 
-  const calendarDays = useMemo(() => {
-    const startOffset = (displayedMonth.getDay() + 6) % 7;
-    const start = new Date(displayedMonth.getFullYear(), displayedMonth.getMonth(), 1 - startOffset);
+  const buildMonthCells = (monthDate: Date) => {
+    const startOffset = (monthDate.getDay() + 6) % 7;
+    const start = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1 - startOffset);
 
     return Array.from({ length: 42 }, (_, idx) => {
       const date = new Date(start);
       date.setDate(start.getDate() + idx);
       const iso = toISO(date);
-      const inMonth = date.getMonth() === displayedMonth.getMonth();
+      const inMonth = date.getMonth() === monthDate.getMonth();
       const shift = shiftForDate(iso, shiftSettings);
       const working = isWorkShift(iso, shiftSettings);
       const override = shiftOverrides[iso] || null;
@@ -184,7 +190,17 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
         events: previewItems,
       };
     });
-  }, [displayedMonth, shiftSettings, shiftOverrides, tasks, reminders, dayEntries, today]);
+  };
+
+  const calendarDays = useMemo(
+    () => buildMonthCells(displayedMonth),
+    [displayedMonth, shiftSettings, shiftOverrides, tasks, reminders, dayEntries, today]
+  );
+
+  const swapPickerDays = useMemo(
+    () => buildMonthCells(swapPickerMonth),
+    [swapPickerMonth, shiftSettings, shiftOverrides, tasks, reminders, dayEntries, today]
+  );
 
   const openDayPanel = (iso: string, defaultType: DayEntryType = 'note') => {
     setSelectedDate(iso);
@@ -193,10 +209,13 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
     setDayText('');
     setDayEntryTime('');
     setSwapPromptOpen(false);
+    setSwapPickerOpen(false);
     const existing = shiftOverrides[iso];
     setSwapWithDate(existing?.swapWithDate || '');
     setSwapNote(existing?.swapNote || '');
     setLinkSwapPartner(true);
+    const baseD = parseLocalDate(iso);
+    setSwapPickerMonth(new Date(baseD.getFullYear(), baseD.getMonth(), 1));
   };
 
   const handleSubmitSwap = (e: React.FormEvent) => {
@@ -557,16 +576,30 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <label className="grid gap-1 text-[11px] font-bold text-[#5b21b6]">
-                      Fecha del otro turno
-                      <input
-                        type="date"
-                        required
-                        value={swapWithDate}
-                        onChange={(e) => setSwapWithDate(e.target.value)}
-                        className="min-h-[38px] rounded-lg border border-[#c4b5fd] bg-white px-2.5 text-xs font-semibold text-[#172334] outline-[#7c3aed]"
-                      />
-                    </label>
+                    <div className="grid gap-1 text-[11px] font-bold text-[#5b21b6]">
+                      <span>Fecha del otro turno</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = parseLocalDate(swapWithDate || selectedDate);
+                          setSwapPickerMonth(new Date(base.getFullYear(), base.getMonth(), 1));
+                          setSwapPickerOpen(true);
+                        }}
+                        className="min-h-[38px] rounded-lg border border-[#c4b5fd] bg-white px-2.5 text-xs font-semibold text-[#172334] hover:border-[#7c3aed] flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="truncate capitalize">
+                          {swapWithDate
+                            ? formatChileDate(parseLocalDate(swapWithDate), {
+                                weekday: 'short',
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })
+                            : 'Abrir calendario de turnos...'}
+                        </span>
+                        <CalendarDays className="w-4 h-4 text-[#7c3aed] shrink-0" />
+                      </button>
+                    </div>
 
                     <label className="grid gap-1 text-[11px] font-bold text-[#5b21b6]">
                       Con quién / detalle (opcional)
@@ -844,6 +877,153 @@ export const HomeCalendarView: React.FC<HomeCalendarViewProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Calendario de turnos emergente para elegir el día de cambio viendo turnos y emojis */}
+      {swapPickerOpen && selectedDate && (
+        <div
+          onClick={() => setSwapPickerOpen(false)}
+          className="fixed inset-0 z-[60] bg-[#101d2d]/70 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-[560px] max-h-[90vh] overflow-y-auto rounded-t-[20px] sm:rounded-[18px] bg-white shadow-2xl border-t sm:border border-[#e7ecf1] flex flex-col"
+          >
+            <div className="px-4 py-3 border-b border-[#eef1f4] flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold tracking-[1.2px] uppercase text-[#7c3aed] m-0">
+                  SELECCIONAR DÍA DE CAMBIO
+                </p>
+                <p className="text-xs font-semibold text-[#607083] mt-0.5 m-0">
+                  Toca el día por el cual cambias (ves tus turnos y emojis).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwapPickerOpen(false)}
+                aria-label="Cerrar selector"
+                className="w-8 h-8 rounded-full bg-[#f1f4f6] text-[#657484] hover:bg-[#e5eaee] grid place-items-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="w-full">
+              <div className="px-3 py-2 bg-[#101d2d] text-[#f7fbff] flex items-center justify-between gap-2 border-b border-[#1f3147]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSwapPickerMonth(
+                      (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+                    )
+                  }
+                  aria-label="Mes anterior"
+                  className="w-8 h-8 rounded-lg hover:bg-[#1b2b3d] grid place-items-center text-[#eaf3f7] cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <strong className="font-display text-sm sm:text-base font-semibold uppercase tracking-wide">
+                  {formatChileDate(swapPickerMonth, { month: 'long', year: 'numeric' })}
+                </strong>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSwapPickerMonth(
+                      (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+                    )
+                  }
+                  aria-label="Mes siguiente"
+                  className="w-8 h-8 rounded-lg hover:bg-[#1b2b3d] grid place-items-center text-[#eaf3f7] cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-7 bg-[#152436]">
+                {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => (
+                  <span
+                    key={day}
+                    className="text-center uppercase py-1.5 text-[10px] font-bold tracking-wider text-[#9dacbd]"
+                  >
+                    {day}
+                  </span>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 border-t border-[#dbe4ec] bg-[#f6f8fa]">
+                {swapPickerDays.map((day) => {
+                  const isOrigin = day.iso === selectedDate;
+                  const isChosen = day.iso === swapWithDate;
+                  const overrideType = day.override?.type || null;
+                  const overrideClass = overrideType
+                    ? `override-${overrideType}`
+                    : day.working
+                    ? 'work-day'
+                    : 'rest-day';
+
+                  return (
+                    <button
+                      key={`sp-${day.iso}`}
+                      type="button"
+                      disabled={isOrigin}
+                      onClick={() => {
+                        setSwapWithDate(day.iso);
+                        setSwapPickerOpen(false);
+                      }}
+                      className={`operion-calendar-day !min-h-[60px] sm:!min-h-[68px] ${
+                        day.inMonth ? '' : 'muted-day'
+                      } ${overrideClass} ${day.isToday ? 'today' : ''} ${
+                        isChosen ? '!outline-2 !outline-[#7c3aed] !-outline-offset-2 z-10' : ''
+                      } ${isOrigin ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                      <div className="w-full flex items-center justify-between gap-0.5 relative z-10">
+                        {isOrigin ? (
+                          <span className="rounded px-1 text-[7px] font-extrabold uppercase bg-[#101d2d] text-white">
+                            ORIGEN
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+                        <span
+                          className={`w-5 h-5 rounded-full grid place-items-center text-[11px] font-bold shrink-0 ${
+                            isChosen
+                              ? 'bg-[#7c3aed] text-white'
+                              : day.isToday
+                              ? 'bg-[#0d9e91] text-white'
+                              : ''
+                          }`}
+                        >
+                          {day.dayNumber}
+                        </span>
+                      </div>
+
+                      {day.events.length > 0 && (
+                        <div className="relative z-10 mt-1 w-full flex flex-wrap items-center justify-center gap-0.5">
+                          {day.events.slice(0, 4).map((ev) => (
+                            <span
+                              key={`spe-${ev.id}`}
+                              title={ev.title}
+                              className="text-xs sm:text-sm leading-none"
+                            >
+                              {ev.emoji}
+                            </span>
+                          ))}
+                          {day.events.length > 4 && (
+                            <span className="text-[8px] font-bold opacity-75">
+                              +{day.events.length - 4}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
