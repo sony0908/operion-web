@@ -332,13 +332,13 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
               )}
             </div>
 
-            <p className="text-xs sm:text-sm text-[#172334] leading-relaxed m-0">
+            <p className="text-xs sm:text-sm text-[#172334] leading-relaxed m-0 whitespace-pre-line">
               {summariesByTrend[selectedTrend.id]?.summaryEs || selectedTrend.summary}
             </p>
 
             {summariesByTrend[selectedTrend.id]?.keyPointsEs &&
               summariesByTrend[selectedTrend.id].keyPointsEs.length > 0 && (
-                <ul className="m-0 pl-4 space-y-1 text-xs text-[#3b4d61] pt-1">
+                <ul className="m-0 pl-5 list-disc space-y-1.5 text-xs text-[#3b4d61] pt-1.5 leading-relaxed">
                   {summariesByTrend[selectedTrend.id].keyPointsEs.map((pt, i) => (
                     <li key={i}>{pt}</li>
                   ))}

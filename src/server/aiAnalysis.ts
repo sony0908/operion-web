@@ -1513,11 +1513,191 @@ Devuelve ÚNICAMENTE JSON válido:
   };
 }
 
-async function extractRealSourceContext(trend: AITrendItem): Promise<string> {
-  const primaryUrl = trend.sources?.[0]?.url || '';
-  const chunks: string[] = [];
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&#x2F;/gi, '/')
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
+    });
+}
 
-  // 1. Si es un repositorio de GitHub, leer su README real
+function isNoisyLine(line: string, titleLower: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (/^[-=*_~`|:\s]{3,}$/.test(trimmed)) return true;
+  if (/^\|.*\|$/.test(trimmed)) return true;
+
+  // Barras de idiomas (ej. English · 简体中文 · 日本語 · Français...)
+  const sepCount = (trimmed.match(/[·|•]/g) || []).length;
+  if (sepCount >= 3) return true;
+  if (/(简体中文|繁體中文|日本語|한국어|Bahasa Indonesia|Tiếng Việt|Português \(Brasil\))/i.test(trimmed)) {
+    return true;
+  }
+
+  // Barras de enlaces rápidos / CTAs / badges
+  if (/(try online|live demo|star history|join our discord|follow us on|buy me a coffee|back to top)/i.test(trimmed) && trimmed.length < 140) {
+    return true;
+  }
+  if (/^(https?:\/\/\S+\s*)+$/i.test(trimmed)) return true;
+
+  // Títulos repetitivos o secciones genéricas
+  const lower = trimmed.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  if (lower === titleLower) return true;
+  if (
+    /^(table of contents|contents|license|installation|install|quick start|getting started|contributing|acknowledgments|roadmap|features|key features|overview|introduction|about|demo|screenshots|sponsors|community|support|changelog|faq)$/.test(
+      lower
+    )
+  ) {
+    return true;
+  }
+
+  // Avisos de cookies / suscripción en artículos web
+  if (/(accept cookies|cookie policy|subscribe to our newsletter|sign up for free|javascript is required|enable javascript)/i.test(trimmed)) {
+    return true;
+  }
+
+  return false;
+}
+
+function cleanMarkdownToBlocks(raw: string, title: string): { paragraphs: string[]; bullets: string[] } {
+  const titleLower = title.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+
+  // Quitar bloques de código, comentarios HTML, scripts, estilos e imágenes/badges
+  const stripped = decodeHtmlEntities(
+    raw
+      .replace(/```[\s\S]*?```/g, '\n')
+      .replace(/<!--[\s\S]*?-->/g, '\n')
+      .replace(/<(script|style|svg|picture|video|audio|nav|footer|header)[^>]*>[\s\S]*?<\/\1>/gi, '\n')
+      .replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)/g, '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote)>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\[([^\]]+)\]\((?:https?:\/\/|#|\/)[^)]*\)/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+  );
+
+  const lines = stripped.split(/\r?\n/);
+  const paragraphs: string[] = [];
+  const bullets: string[] = [];
+  let currentPara: string[] = [];
+
+  const flushPara = () => {
+    if (currentPara.length === 0) return;
+    const text = currentPara.join(' ').replace(/\s+/g, ' ').trim();
+    currentPara = [];
+    if (text.length >= 45 && !isNoisyLine(text, titleLower)) {
+      paragraphs.push(text);
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\s+/g, ' ').trim();
+    if (!line) {
+      flushPara();
+      continue;
+    }
+
+    // Encabezado markdown
+    if (/^#{1,6}\s+/.test(line)) {
+      flushPara();
+      continue;
+    }
+
+    // Viñetas
+    const bulletMatch = line.match(/^(?:[-*•+]|\d+\.)\s+(.+)$/);
+    if (bulletMatch) {
+      flushPara();
+      const bulletText = bulletMatch[1]
+        .replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '')
+        .trim();
+      if (bulletText.length >= 25 && bulletText.length <= 220 && !isNoisyLine(bulletText, titleLower)) {
+        bullets.push(bulletText);
+      }
+      continue;
+    }
+
+    const cleanLine = line.replace(/^>\s*/, '').trim();
+    if (isNoisyLine(cleanLine, titleLower)) {
+      flushPara();
+      continue;
+    }
+
+    currentPara.push(cleanLine);
+  }
+  flushPara();
+
+  return {
+    paragraphs: paragraphs.slice(0, 4),
+    bullets: bullets.slice(0, 4),
+  };
+}
+
+function truncateAtSentence(text: string, maxLen: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastPunct = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '));
+  if (lastPunct > maxLen * 0.45) {
+    return slice.slice(0, lastPunct + 1).trim();
+  }
+  const lastSpace = slice.lastIndexOf(' ');
+  return `${(lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim()}…`;
+}
+
+async function translateTextToSpanish(text: string): Promise<string> {
+  const clean = text.trim();
+  if (!clean) return '';
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=${encodeURIComponent(
+      clean.slice(0, 1400)
+    )}`;
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(4500),
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (!res.ok) return clean;
+    const data = await res.json();
+    if (Array.isArray(data) && Array.isArray(data[0])) {
+      const translated = data[0]
+        .map((part: unknown) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (translated.length > 0) return translated;
+    }
+  } catch {
+    // mantener texto limpio si el traductor no responde
+  }
+  return clean;
+}
+
+async function extractRealSourceContext(trend: AITrendItem): Promise<{
+  summarySource: string;
+  bullets: string[];
+  rawForAi: string;
+}> {
+  const primaryUrl = trend.sources?.[0]?.url || '';
+  const paragraphs: string[] = [];
+  const bullets: string[] = [];
+
+  // Si GitHub ya trae descripción real (no genérica de HN), incluirla como base
+  if (trend.summary && !trend.id.startsWith('hn-trend-') && trend.summary.length > 20) {
+    paragraphs.push(decodeHtmlEntities(trend.summary));
+  }
+
+  // 1. Si es un repositorio de GitHub, leer y limpiar su README real
   const ghMatch = primaryUrl.match(/github\.com\/([^/]+\/[^/]+)/i);
   if (ghMatch) {
     try {
@@ -1535,20 +1715,21 @@ async function extractRealSourceContext(trend: AITrendItem): Promise<string> {
       });
       if (readmeRes.ok) {
         const raw = await readmeRes.text();
-        const cleaned = raw
-          .replace(/!\[.*?\]\(.*?\)/g, '')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 1800);
-        if (cleaned.length > 40) chunks.push(cleaned);
+        const parsed = cleanMarkdownToBlocks(raw, trend.title);
+        for (const p of parsed.paragraphs) {
+          const isDup = paragraphs.some(
+            (existing) => existing.toLowerCase().includes(p.toLowerCase().slice(0, 40))
+          );
+          if (!isDup) paragraphs.push(p);
+        }
+        bullets.push(...parsed.bullets);
       }
     } catch {
       // ignore
     }
   }
 
-  // 2. Si es una noticia de Hacker News, consultar el texto/primer comentario en Algolia
+  // 2. Si es una noticia de Hacker News, leer texto del post (Show HN / Ask HN) o artículo original
   if (trend.id.startsWith('hn-trend-')) {
     const objectId = trend.id.replace('hn-trend-', '');
     try {
@@ -1558,21 +1739,18 @@ async function extractRealSourceContext(trend: AITrendItem): Promise<string> {
       if (itemRes.ok) {
         const itemData = await itemRes.json();
         if (itemData.text) {
-          const cleanText = String(itemData.text)
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 900);
-          if (cleanText) chunks.push(cleanText);
+          const parsed = cleanMarkdownToBlocks(String(itemData.text), trend.title);
+          paragraphs.push(...parsed.paragraphs);
+          bullets.push(...parsed.bullets);
         }
-        const firstComment = itemData.children?.find((c: any) => c?.text)?.text;
-        if (firstComment) {
-          const cleanComment = String(firstComment)
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 700);
-          if (cleanComment) chunks.push(`Comentario destacado: ${cleanComment}`);
+        if (paragraphs.length === 0) {
+          const topComment = itemData.children?.find((c: any) => c?.text && String(c.text).length > 80)?.text;
+          if (topComment) {
+            const parsed = cleanMarkdownToBlocks(String(topComment), trend.title);
+            if (parsed.paragraphs[0]) {
+              paragraphs.push(parsed.paragraphs[0]);
+            }
+          }
         }
       }
     } catch {
@@ -1580,20 +1758,34 @@ async function extractRealSourceContext(trend: AITrendItem): Promise<string> {
     }
   }
 
-  // 3. Intentar leer <meta description> del artículo original (si es web pública)
-  if (primaryUrl && !ghMatch && primaryUrl.startsWith('http')) {
+  // 3. Leer <meta description> y primeros párrafos <p> del artículo original (si es web pública)
+  if (primaryUrl && !ghMatch && primaryUrl.startsWith('http') && !primaryUrl.includes('news.ycombinator.com')) {
     try {
       const pageRes = await fetch(primaryUrl, {
-        signal: AbortSignal.timeout(4000),
-        headers: { 'User-Agent': 'OPERION-App-v2' },
+        signal: AbortSignal.timeout(4500),
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OperionBot/1.0)' },
       });
       if (pageRes.ok) {
-        const html = (await pageRes.text()).slice(0, 25000);
+        const html = (await pageRes.text()).slice(0, 45000);
         const metaDesc =
           html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
-          html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1];
+          html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+          html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1];
         if (metaDesc && metaDesc.trim().length > 25) {
-          chunks.unshift(metaDesc.trim());
+          paragraphs.unshift(decodeHtmlEntities(metaDesc.trim()));
+        }
+
+        const pMatches = Array.from(html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi));
+        const titleLower = trend.title.toLowerCase();
+        for (const m of pMatches) {
+          const text = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' '))
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (text.length >= 60 && text.length <= 500 && !isNoisyLine(text, titleLower)) {
+            const isDup = paragraphs.some((e) => e.toLowerCase().includes(text.toLowerCase().slice(0, 35)));
+            if (!isDup) paragraphs.push(text);
+          }
+          if (paragraphs.length >= 3) break;
         }
       }
     } catch {
@@ -1601,31 +1793,44 @@ async function extractRealSourceContext(trend: AITrendItem): Promise<string> {
     }
   }
 
-  return chunks.join('\n\n').slice(0, 2200);
+  const summarySource = truncateAtSentence(paragraphs.slice(0, 2).join(' '), 520);
+  const cleanBullets = bullets.slice(0, 3).map((b) => truncateAtSentence(b, 170));
+  const rawForAi = [...paragraphs.slice(0, 4), ...cleanBullets.map((b) => `- ${b}`)]
+    .join('\n\n')
+    .slice(0, 2200);
+
+  return {
+    summarySource,
+    bullets: cleanBullets,
+    rawForAi,
+  };
 }
 
 export async function summarizeTrendInSpanish(trend: AITrendItem): Promise<{
   summaryEs: string;
   keyPointsEs: string[];
 }> {
-  const realContext = await extractRealSourceContext(trend);
+  const extracted = await extractRealSourceContext(trend);
   const ai = getGeminiClient();
 
   if (ai) {
     try {
-      const prompt = `Eres un ingeniero senior explicando una novedad técnica de IA SIEMPRE EN ESPAÑOL CLARO Y CONCRETO.
-PROHIBIDO hablar de "cuántas estrellas o votos tiene" o escribir frases genéricas vacías. Explica EXACTAMENTE qué hace esta herramienta/noticia, qué problema técnico resuelve y cómo funciona según el contenido real.
+      const prompt = `Eres un ingeniero senior explicando una novedad técnica de IA SIEMPRE EN ESPAÑOL CLARO, DIRECTO Y LEGIBLE.
+REGLAS ESTRICTAS:
+- NO empieces con frases de relleno como "Extracto técnico", "Este proyecto", ni hables de cuántas estrellas o votos tiene.
+- Ve directo al grano: explica qué hace, qué problema resuelve y cómo funciona según el contenido real.
+- Escribe en español natural y fluido.
 
 Devuelve ÚNICAMENTE JSON válido:
 {
-  "summaryEs": "párrafo técnico claro en español (3 a 5 líneas) explicando concretamente de qué trata este tema/proyecto",
-  "keyPointsEs": ["punto técnico concreto 1 en español", "punto técnico concreto 2 en español", "punto técnico concreto 3 en español"]
+  "summaryEs": "párrafo claro y legible en español (2 a 4 oraciones) explicando concretamente de qué trata este proyecto o artículo",
+  "keyPointsEs": ["punto clave técnico 1 en español", "punto clave técnico 2 en español", "punto clave técnico 3 en español"]
 }
 
 TÍTULO: ${trend.title}
 DESCRIPCIÓN: ${trend.summary}
-CONTENIDO REAL EXTRAÍDO DE LA FUENTE:
-${realContext || 'Sin extracto adicional; analiza técnicamente el título y la descripción.'}`;
+CONTENIDO DE LA FUENTE:
+${extracted.rawForAi || trend.title}`;
 
       const res = await ai.models.generateContent({
         model: getGeminiModel(),
@@ -1643,31 +1848,25 @@ ${realContext || 'Sin extracto adicional; analiza técnicamente el título y la 
         }
       }
     } catch {
-      // fallback técnico
+      // continuar con traducción limpia
     }
   }
 
-  // Fallback técnico real usando el contenido extraído de la fuente (sin relleno genérico de estrellas)
-  if (realContext) {
-    const cleanExcerpt = realContext.slice(0, 520).trim();
-    return {
-      summaryEs: `Extracto técnico de la fuente sobre "${trend.title}": ${cleanExcerpt}${
-        realContext.length > 520 ? '…' : ''
-      }`,
-      keyPointsEs: [
-        'Para traducir y sintetizar automáticamente este extracto completo al español, configura GEMINI_API_KEY en Vercel.',
-        'Puedes abrir la fuente original directamente con el botón de abajo para leer el artículo/README completo.',
-      ],
-    };
-  }
+  // Fallback sin Gemini: limpiar prosa + traducir directamente a español legible (sin encabezados ni relleno)
+  const baseText =
+    extracted.summarySource ||
+    (trend.id.startsWith('hn-trend-') ? trend.title : trend.summary || trend.title);
+
+  const [translatedSummary, ...translatedBullets] = await Promise.all([
+    translateTextToSpanish(baseText),
+    ...extracted.bullets.map((b) => translateTextToSpanish(b)),
+  ]);
 
   return {
-    summaryEs: `${trend.title}: ${trend.summary}`,
-    keyPointsEs: [
-      'Abre el enlace de la noticia/repositorio para ver el detalle técnico completo.',
-      'Configura GEMINI_API_KEY en Vercel para que Gemini lea y resuma automáticamente cada artículo en español.',
-    ],
+    summaryEs: translatedSummary || baseText,
+    keyPointsEs: translatedBullets.filter((b) => b.trim().length > 0),
   };
 }
+
 
 
