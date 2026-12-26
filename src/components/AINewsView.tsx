@@ -49,6 +49,7 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
   onNotify,
 }) => {
   const [category, setCategory] = useState<AITrendCategory>('all');
+  const [setupFocus, setSetupFocus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [trends, setTrends] = useState<AITrendItem[]>([]);
   const [loadingTrends, setLoadingTrends] = useState(false);
@@ -113,11 +114,14 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
       cat: AITrendCategory = category,
       query: string = searchQuery,
       targetPage = 1,
-      append = false
+      append = false,
+      focusOverride?: string
     ) => {
       if (cat === 'saved') {
         return;
       }
+
+      const activeFocus = focusOverride ?? setupFocus;
 
       if (append) {
         setLoadingMore(true);
@@ -150,7 +154,7 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
             category: cat,
             query: query.trim(),
             page: targetPage,
-            ...(cat === 'recommended' ? { userSetup } : {}),
+            ...(cat === 'recommended' ? { userSetup, setupFocus: activeFocus } : {}),
           }),
         });
         const data = await res.json();
@@ -179,7 +183,7 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
         setLoadingMore(false);
       }
     },
-    [category, searchQuery, userSetup, onNotify]
+    [category, searchQuery, userSetup, setupFocus, onNotify]
   );
 
   useEffect(() => {
@@ -753,26 +757,106 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
         </div>
 
         {category === 'recommended' && (
-          <div className="rounded-xl bg-[#f4fdfb] border border-[#b9e7e0] p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <p className="text-xs font-bold text-[#078e85] m-0 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
-                Recomendaciones cruzadas con tu setup
-              </p>
-              <p className="text-[11px] text-[#4c5b6e] m-0">
-                {userSetup.pc.gpu || userSetup.pc.cpu
-                  ? `PC: ${[userSetup.pc.cpu, userSetup.pc.gpu, userSetup.pc.ram].filter(Boolean).join(' · ')} · `
-                  : 'PC sin completar · '}
-                {userSetup.platforms.length} plataformas · {userSetup.projects.length} proyectos
-              </p>
+          <div className="rounded-xl bg-[#f4fdfb] border border-[#b9e7e0] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-[#078e85] m-0 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Enfocar búsqueda en un proyecto, plataforma o tu PC
+                </p>
+                <p className="text-[11px] text-[#4c5b6e] m-0">
+                  {userSetup.pc.gpu || userSetup.pc.cpu
+                    ? `PC: ${[userSetup.pc.cpu, userSetup.pc.gpu, userSetup.pc.ram].filter(Boolean).join(' · ')} · `
+                    : 'PC sin completar · '}
+                  {userSetup.platforms.length} plataformas · {userSetup.projects.length} proyectos
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="rounded-lg border border-[#b9e7e0] bg-white hover:bg-[#e6f8f4] px-3 py-1.5 text-[11px] font-bold text-[#078e85] transition cursor-pointer"
+              >
+                Editar mi PC y plataformas
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="rounded-lg border border-[#b9e7e0] bg-white hover:bg-[#e6f8f4] px-3 py-1.5 text-[11px] font-bold text-[#078e85] transition cursor-pointer"
-            >
-              Editar mi PC y plataformas
-            </button>
+
+            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[#d6f1ec]">
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupFocus('all');
+                  runTrendSearch('recommended', searchQuery, 1, false, 'all');
+                }}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                  setupFocus === 'all'
+                    ? 'bg-[#13b8a6] text-white border-[#13b8a6]'
+                    : 'bg-white text-[#4c5b6e] border-[#dce4ea] hover:border-[#13b8a6]'
+                }`}
+              >
+                Todo mi setup
+              </button>
+
+              {(userSetup.pc.gpu || userSetup.pc.cpu || userSetup.pc.ram) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSetupFocus('pc');
+                    runTrendSearch('recommended', searchQuery, 1, false, 'pc');
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                    setupFocus === 'pc'
+                      ? 'bg-[#13b8a6] text-white border-[#13b8a6]'
+                      : 'bg-white text-[#4c5b6e] border-[#dce4ea] hover:border-[#13b8a6]'
+                  }`}
+                >
+                  💻 Mi PC
+                </button>
+              )}
+
+              {userSetup.projects.map((proj) => {
+                const key = `project:${proj.id}`;
+                const active = setupFocus === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setSetupFocus(key);
+                      runTrendSearch('recommended', searchQuery, 1, false, key);
+                    }}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                      active
+                        ? 'bg-[#13b8a6] text-white border-[#13b8a6]'
+                        : 'bg-white text-[#4c5b6e] border-[#dce4ea] hover:border-[#13b8a6]'
+                    }`}
+                  >
+                    📁 {proj.name}
+                  </button>
+                );
+              })}
+
+              {userSetup.platforms.map((plat) => {
+                const key = `platform:${plat}`;
+                const active = setupFocus === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setSetupFocus(key);
+                      runTrendSearch('recommended', searchQuery, 1, false, key);
+                    }}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                      active
+                        ? 'bg-[#13b8a6] text-white border-[#13b8a6]'
+                        : 'bg-white text-[#4c5b6e] border-[#dce4ea] hover:border-[#13b8a6]'
+                    }`}
+                  >
+                    ⚡ {plat}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

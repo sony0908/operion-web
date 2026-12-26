@@ -1133,6 +1133,7 @@ function formatRelativeDays(dateIso: string): string {
 }
 
 interface SetupSearchTarget {
+  focusKey: string;
   label: string;
   ghQuery: string;
   hnQuery: string;
@@ -1149,33 +1150,34 @@ function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearc
   for (const rawPlatform of platforms) {
     const p = rawPlatform.trim();
     if (!p) continue;
+    const focusKey = `platform:${p}`;
     const lower = p.toLowerCase();
     if (lower.includes('gemini')) {
-      targets.push({ label: p, ghQuery: 'gemini mcp', hnQuery: 'Gemini API', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'gemini mcp', hnQuery: 'Gemini API', kind: 'platform' });
     } else if (lower.includes('antigravity')) {
-      targets.push({ label: p, ghQuery: 'agent skills mcp', hnQuery: 'MCP server agent', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'agent skills mcp', hnQuery: 'MCP server agent', kind: 'platform' });
     } else if (lower.includes('drive')) {
-      targets.push({ label: p, ghQuery: 'google drive mcp', hnQuery: 'Google Drive AI', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'google drive mcp', hnQuery: 'Google Drive AI', kind: 'platform' });
     } else if (lower.includes('notebooklm')) {
-      targets.push({ label: p, ghQuery: 'notebooklm', hnQuery: 'NotebookLM', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'notebooklm', hnQuery: 'NotebookLM', kind: 'platform' });
     } else if (lower.includes('firebase')) {
-      targets.push({ label: p, ghQuery: 'firebase mcp', hnQuery: 'Firebase Firestore', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'firebase mcp', hnQuery: 'Firebase Firestore', kind: 'platform' });
     } else if (lower.includes('vercel')) {
-      targets.push({ label: p, ghQuery: 'vercel ai sdk', hnQuery: 'Vercel AI', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'vercel ai sdk', hnQuery: 'Vercel AI', kind: 'platform' });
     } else if (lower.includes('supabase')) {
-      targets.push({ label: p, ghQuery: 'supabase mcp', hnQuery: 'Supabase AI', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'supabase mcp', hnQuery: 'Supabase AI', kind: 'platform' });
     } else if (lower.includes('cursor')) {
-      targets.push({ label: p, ghQuery: 'cursor rules mcp', hnQuery: 'Cursor IDE', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'cursor rules mcp', hnQuery: 'Cursor IDE', kind: 'platform' });
     } else if (lower.includes('vs code') || lower.includes('vscode')) {
-      targets.push({ label: p, ghQuery: 'vscode ai extension', hnQuery: 'VS Code AI', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'vscode ai extension', hnQuery: 'VS Code AI', kind: 'platform' });
     } else if (lower.includes('claude')) {
-      targets.push({ label: p, ghQuery: 'claude code skills', hnQuery: 'Claude Code', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'claude code skills', hnQuery: 'Claude Code', kind: 'platform' });
     } else if (lower.includes('chatgpt') || lower.includes('openai')) {
-      targets.push({ label: p, ghQuery: 'openai agents sdk', hnQuery: 'OpenAI Codex', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'openai agents sdk', hnQuery: 'OpenAI Codex', kind: 'platform' });
     } else if (lower.includes('github')) {
-      targets.push({ label: p, ghQuery: 'github mcp server', hnQuery: 'GitHub Copilot agent', kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: 'github mcp server', hnQuery: 'GitHub Copilot agent', kind: 'platform' });
     } else {
-      targets.push({ label: p, ghQuery: `${p} plugin`, hnQuery: p, kind: 'platform' });
+      targets.push({ focusKey, label: p, ghQuery: `${p} plugin`, hnQuery: p, kind: 'platform' });
     }
   }
 
@@ -1188,6 +1190,7 @@ function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearc
   if (gpu || cpu || ram) {
     if (/(rtx|nvidia|gtx|cuda)/i.test(hwCombo)) {
       targets.push({
+        focusKey: 'pc',
         label: `Tu PC (${gpu || cpu})`,
         ghQuery: 'ollama cuda local llm',
         hnQuery: 'local LLM NVIDIA',
@@ -1195,6 +1198,7 @@ function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearc
       });
     } else if (/(rx\s?\d|amd|radeon|rocm)/i.test(hwCombo)) {
       targets.push({
+        focusKey: 'pc',
         label: `Tu PC (${gpu || cpu})`,
         ghQuery: 'rocm llama.cpp local llm',
         hnQuery: 'AMD ROCm LLM',
@@ -1202,6 +1206,7 @@ function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearc
       });
     } else if (/(apple|m1|m2|m3|m4|mac)/i.test(hwCombo)) {
       targets.push({
+        focusKey: 'pc',
         label: `Tu PC (${cpu || gpu})`,
         ghQuery: 'mlx local llm',
         hnQuery: 'Apple MLX LLM',
@@ -1209,6 +1214,7 @@ function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearc
       });
     } else {
       targets.push({
+        focusKey: 'pc',
         label: `Tu PC (${ram || cpu || gpu})`,
         ghQuery: 'llama.cpp quantization',
         hnQuery: 'local LLM CPU quantization',
@@ -1227,6 +1233,7 @@ function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearc
       .join(' ');
     if (cleanStack) {
       targets.push({
+        focusKey: `project:${proj.id}`,
         label: `Proyecto: ${proj.name}`,
         ghQuery: `${cleanStack} ai`,
         hnQuery: cleanStack,
@@ -1243,6 +1250,7 @@ export async function searchAITrends(options?: {
   query?: string;
   page?: number;
   userSetup?: UserSetupProfile;
+  setupFocus?: string;
 }): Promise<{
   items: AITrendItem[];
   liveSourcesCount: number;
@@ -1253,6 +1261,7 @@ export async function searchAITrends(options?: {
   const category = options?.category || 'all';
   const rawQuery = (options?.query || '').trim();
   const page = Math.max(1, Math.min(10, Number(options?.page) || 1));
+  const setupFocus = (options?.setupFocus || 'all').trim();
 
   const ghHeaders: Record<string, string> = {
     'User-Agent': 'OPERION-App-v2',
@@ -1274,14 +1283,25 @@ export async function searchAITrends(options?: {
   // 0. Pestaña "Para mí": recomendaciones reales basadas en el PC, plataformas de pago y proyectos del usuario
   if (category === 'recommended') {
     const allTargets = buildPersonalizedSetupTargets(options?.userSetup);
-    const batchSize = 3;
-    const startIdx = ((page - 1) * batchSize) % Math.max(1, allTargets.length);
-    const ghPage = Math.floor(((page - 1) * batchSize) / Math.max(1, allTargets.length)) + 1;
+    const filteredTargets =
+      setupFocus && setupFocus !== 'all'
+        ? allTargets.filter((t) => t.focusKey === setupFocus)
+        : allTargets;
+    const activeTargets = filteredTargets.length > 0 ? filteredTargets : allTargets;
+    const isSingleFocus = activeTargets.length === 1;
+
+    const batchSize = isSingleFocus ? 1 : 3;
+    const startIdx = ((page - 1) * batchSize) % Math.max(1, activeTargets.length);
+    const ghPage = Math.floor(((page - 1) * batchSize) / Math.max(1, activeTargets.length)) + 1;
 
     const batch: SetupSearchTarget[] = [];
-    for (let i = 0; i < Math.min(batchSize, allTargets.length); i++) {
-      batch.push(allTargets[(startIdx + i) % allTargets.length]);
+    for (let i = 0; i < Math.min(batchSize, activeTargets.length); i++) {
+      batch.push(activeTargets[(startIdx + i) % activeTargets.length]);
     }
+
+    const ghLimit = isSingleFocus ? 8 : 4;
+    const ghTake = isSingleFocus ? 7 : 3;
+    const hnLimit = isSingleFocus ? 6 : 3;
 
     const perTargetResults = await Promise.allSettled(
       batch.map(async (target) => {
@@ -1292,13 +1312,13 @@ export async function searchAITrends(options?: {
 
         const [ghRes, hnRes] = await Promise.allSettled([
           fetch(
-            `https://api.github.com/search/repositories?q=${encodeURIComponent(ghSearch)}&sort=stars&order=desc&per_page=4&page=${ghPage}`,
+            `https://api.github.com/search/repositories?q=${encodeURIComponent(ghSearch)}&sort=stars&order=desc&per_page=${ghLimit}&page=${ghPage}`,
             { signal: AbortSignal.timeout(5500), headers: ghHeaders }
           ),
           fetch(
             `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(
               rawQuery ? `${rawQuery} ${target.hnQuery}` : target.hnQuery
-            )}&tags=story&numericFilters=${encodeURIComponent(`created_at_i>${ninetyDaysAgoUnix},points>15`)}&hitsPerPage=3&page=${ghPage - 1}`,
+            )}&tags=story&numericFilters=${encodeURIComponent(`created_at_i>${ninetyDaysAgoUnix},points>15`)}&hitsPerPage=${hnLimit}&page=${ghPage - 1}`,
             { signal: AbortSignal.timeout(5000) }
           ),
         ]);
@@ -1306,7 +1326,7 @@ export async function searchAITrends(options?: {
         if (ghRes.status === 'fulfilled' && ghRes.value.ok) {
           const data = await ghRes.value.json();
           const repos = Array.isArray(data.items) ? data.items : [];
-          for (const r of repos.slice(0, 3)) {
+          for (const r of repos.slice(0, ghTake)) {
             const stars = r.stargazers_count || 0;
             collected.push({
               id: `rec-gh-${r.id}`,
@@ -1339,7 +1359,7 @@ export async function searchAITrends(options?: {
         if (hnRes.status === 'fulfilled' && hnRes.value.ok) {
           const hnData = await hnRes.value.json();
           const hits = Array.isArray(hnData.hits) ? hnData.hits : [];
-          for (const h of hits.filter((x: any) => Boolean(x.title)).slice(0, 2)) {
+          for (const h of hits.filter((x: any) => Boolean(x.title)).slice(0, isSingleFocus ? 5 : 2)) {
             const points = h.points || 0;
             const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
             collected.push({
