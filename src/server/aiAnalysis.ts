@@ -1376,7 +1376,9 @@ export async function searchAITrends(options?: {
       }
     }
 
-    const uniqueRecs = Array.from(new Map(items.map((i) => [i.id, i])).values());
+    const uniqueRecs = await translateItemSummariesToSpanish(
+      Array.from(new Map(items.map((i) => [i.id, i])).values())
+    );
     return {
       items: uniqueRecs,
       liveSourcesCount: uniqueRecs.length,
@@ -1564,7 +1566,9 @@ Devuelve ÚNICAMENTE JSON válido en español:
     }
   }
 
-  const uniqueById = Array.from(new Map(items.map((i) => [i.id, i])).values());
+  const uniqueById = await translateItemSummariesToSpanish(
+    Array.from(new Map(items.map((i) => [i.id, i])).values())
+  );
 
   return {
     items: uniqueById,
@@ -2154,6 +2158,95 @@ async function translateTextToSpanish(text: string): Promise<string> {
     // mantener texto limpio si el traductor no responde
   }
   return clean;
+}
+
+async function translateItemSummariesToSpanish(items: AITrendItem[]): Promise<AITrendItem[]> {
+  if (items.length === 0) return items;
+
+  const alreadySpanishPrefix =
+    /^(Repositorio de IA en |Proyecto líder de IA en |Herramienta\/plugin en |Guía curada sobre )/i;
+
+  const jobs: Array<{ idx: number; isHn: boolean; text: string }> = [];
+  items.forEach((item, idx) => {
+    const isHn = item.id.startsWith('hn-trend-') || item.id.startsWith('rec-hn-');
+    if (isHn) {
+      const cleanTitle = item.title.replace(/^(Show HN|Ask HN|Launch HN|Tell HN)\s*:\s*/i, '').trim();
+      if (cleanTitle) jobs.push({ idx, isHn: true, text: cleanTitle.slice(0, 220) });
+    } else if (item.summary && !alreadySpanishPrefix.test(item.summary)) {
+      jobs.push({ idx, isHn: false, text: decodeHtmlEntities(item.summary).slice(0, 280) });
+    }
+  });
+
+  if (jobs.length === 0) return items;
+
+  // Agrupar en lotes de ~1000 caracteres para traducir todas las tarjetas en 1 o 2 peticiones rápidas
+  const SEP = '\n§\n';
+  const chunks: Array<typeof jobs> = [];
+  let current: typeof jobs = [];
+  let currentLen = 0;
+
+  for (const job of jobs) {
+    if (current.length > 0 && currentLen + job.text.length + SEP.length > 1050) {
+      chunks.push(current);
+      current = [];
+      currentLen = 0;
+    }
+    current.push(job);
+    currentLen += job.text.length + SEP.length;
+  }
+  if (current.length > 0) chunks.push(current);
+
+  const translatedByIdx = new Map<number, string>();
+
+  await Promise.all(
+    chunks.map(async (chunk) => {
+      try {
+        const joined = chunk.map((j) => j.text).join(SEP);
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=${encodeURIComponent(
+          joined
+        )}`;
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(4500),
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && Array.isArray(data[0])) {
+            const fullTranslated = data[0]
+              .map((part: unknown) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+              .join('');
+            const parts = fullTranslated.split(/\s*§\s*/);
+            if (parts.length === chunk.length) {
+              chunk.forEach((job, i) => {
+                const cleanEs = parts[i].replace(/\s+/g, ' ').trim();
+                if (cleanEs) translatedByIdx.set(job.idx, cleanEs);
+              });
+              return;
+            }
+          }
+        }
+      } catch {
+        // fallback individual abajo
+      }
+
+      // Fallback individual en paralelo si el lote falló o cambió separadores
+      await Promise.all(
+        chunk.map(async (job) => {
+          const es = await translateTextToSpanish(job.text);
+          if (es) translatedByIdx.set(job.idx, es);
+        })
+      );
+    })
+  );
+
+  return items.map((item, idx) => {
+    const es = translatedByIdx.get(idx);
+    if (!es) return item;
+    return {
+      ...item,
+      summary: es,
+    };
+  });
 }
 
 async function extractRealSourceContext(trend: AITrendItem): Promise<{
