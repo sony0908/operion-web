@@ -24,6 +24,7 @@ import type {
   QuizSession,
   RepoReadResult,
   StudyBundle,
+  UserSetupProfile,
 } from '../types.js';
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -1131,10 +1132,117 @@ function formatRelativeDays(dateIso: string): string {
   return `hace ${diffDays} días`;
 }
 
+interface SetupSearchTarget {
+  label: string;
+  ghQuery: string;
+  hnQuery: string;
+  kind: 'platform' | 'pc' | 'project';
+}
+
+function buildPersonalizedSetupTargets(userSetup?: UserSetupProfile): SetupSearchTarget[] {
+  const targets: SetupSearchTarget[] = [];
+
+  const platforms = userSetup?.platforms?.length
+    ? userSetup.platforms
+    : ['Gemini Pro', 'Antigravity', 'Google Drive', 'NotebookLM'];
+
+  for (const rawPlatform of platforms) {
+    const p = rawPlatform.trim();
+    if (!p) continue;
+    const lower = p.toLowerCase();
+    if (lower.includes('gemini')) {
+      targets.push({ label: p, ghQuery: 'gemini mcp', hnQuery: 'Gemini API', kind: 'platform' });
+    } else if (lower.includes('antigravity')) {
+      targets.push({ label: p, ghQuery: 'agent skills mcp', hnQuery: 'MCP server agent', kind: 'platform' });
+    } else if (lower.includes('drive')) {
+      targets.push({ label: p, ghQuery: 'google drive mcp', hnQuery: 'Google Drive AI', kind: 'platform' });
+    } else if (lower.includes('notebooklm')) {
+      targets.push({ label: p, ghQuery: 'notebooklm', hnQuery: 'NotebookLM', kind: 'platform' });
+    } else if (lower.includes('firebase')) {
+      targets.push({ label: p, ghQuery: 'firebase mcp', hnQuery: 'Firebase Firestore', kind: 'platform' });
+    } else if (lower.includes('vercel')) {
+      targets.push({ label: p, ghQuery: 'vercel ai sdk', hnQuery: 'Vercel AI', kind: 'platform' });
+    } else if (lower.includes('supabase')) {
+      targets.push({ label: p, ghQuery: 'supabase mcp', hnQuery: 'Supabase AI', kind: 'platform' });
+    } else if (lower.includes('cursor')) {
+      targets.push({ label: p, ghQuery: 'cursor rules mcp', hnQuery: 'Cursor IDE', kind: 'platform' });
+    } else if (lower.includes('vs code') || lower.includes('vscode')) {
+      targets.push({ label: p, ghQuery: 'vscode ai extension', hnQuery: 'VS Code AI', kind: 'platform' });
+    } else if (lower.includes('claude')) {
+      targets.push({ label: p, ghQuery: 'claude code skills', hnQuery: 'Claude Code', kind: 'platform' });
+    } else if (lower.includes('chatgpt') || lower.includes('openai')) {
+      targets.push({ label: p, ghQuery: 'openai agents sdk', hnQuery: 'OpenAI Codex', kind: 'platform' });
+    } else if (lower.includes('github')) {
+      targets.push({ label: p, ghQuery: 'github mcp server', hnQuery: 'GitHub Copilot agent', kind: 'platform' });
+    } else {
+      targets.push({ label: p, ghQuery: `${p} plugin`, hnQuery: p, kind: 'platform' });
+    }
+  }
+
+  // Hardware del PC (GPU / CPU / RAM)
+  const pc = userSetup?.pc;
+  const gpu = (pc?.gpu || '').trim();
+  const cpu = (pc?.cpu || '').trim();
+  const ram = (pc?.ram || '').trim();
+  const hwCombo = `${gpu} ${cpu} ${ram}`.toLowerCase();
+  if (gpu || cpu || ram) {
+    if (/(rtx|nvidia|gtx|cuda)/i.test(hwCombo)) {
+      targets.push({
+        label: `Tu PC (${gpu || cpu})`,
+        ghQuery: 'ollama cuda local llm',
+        hnQuery: 'local LLM NVIDIA',
+        kind: 'pc',
+      });
+    } else if (/(rx\s?\d|amd|radeon|rocm)/i.test(hwCombo)) {
+      targets.push({
+        label: `Tu PC (${gpu || cpu})`,
+        ghQuery: 'rocm llama.cpp local llm',
+        hnQuery: 'AMD ROCm LLM',
+        kind: 'pc',
+      });
+    } else if (/(apple|m1|m2|m3|m4|mac)/i.test(hwCombo)) {
+      targets.push({
+        label: `Tu PC (${cpu || gpu})`,
+        ghQuery: 'mlx local llm',
+        hnQuery: 'Apple MLX LLM',
+        kind: 'pc',
+      });
+    } else {
+      targets.push({
+        label: `Tu PC (${ram || cpu || gpu})`,
+        ghQuery: 'llama.cpp quantization',
+        hnQuery: 'local LLM CPU quantization',
+        kind: 'pc',
+      });
+    }
+  }
+
+  // Proyectos del usuario
+  for (const proj of userSetup?.projects || []) {
+    const cleanStack = (proj.stack || proj.goal || proj.name || '')
+      .replace(/[,;/|]+/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 1)
+      .slice(0, 3)
+      .join(' ');
+    if (cleanStack) {
+      targets.push({
+        label: `Proyecto: ${proj.name}`,
+        ghQuery: `${cleanStack} ai`,
+        hnQuery: cleanStack,
+        kind: 'project',
+      });
+    }
+  }
+
+  return targets;
+}
+
 export async function searchAITrends(options?: {
   category?: AITrendCategory;
   query?: string;
   page?: number;
+  userSetup?: UserSetupProfile;
 }): Promise<{
   items: AITrendItem[];
   liveSourcesCount: number;
@@ -1157,9 +1265,126 @@ export async function searchAITrends(options?: {
 
   const risingSince = daysAgoISO(45);
   const activeSince = daysAgoISO(21);
+  const sixtyDaysAgo = daysAgoISO(60);
   const thirtyDaysAgoUnix = Math.floor((Date.now() - 30 * 86400000) / 1000);
+  const ninetyDaysAgoUnix = Math.floor((Date.now() - 90 * 86400000) / 1000);
 
   const items: AITrendItem[] = [];
+
+  // 0. Pestaña "Para mí": recomendaciones reales basadas en el PC, plataformas de pago y proyectos del usuario
+  if (category === 'recommended') {
+    const allTargets = buildPersonalizedSetupTargets(options?.userSetup);
+    const batchSize = 3;
+    const startIdx = ((page - 1) * batchSize) % Math.max(1, allTargets.length);
+    const ghPage = Math.floor(((page - 1) * batchSize) / Math.max(1, allTargets.length)) + 1;
+
+    const batch: SetupSearchTarget[] = [];
+    for (let i = 0; i < Math.min(batchSize, allTargets.length); i++) {
+      batch.push(allTargets[(startIdx + i) % allTargets.length]);
+    }
+
+    const perTargetResults = await Promise.allSettled(
+      batch.map(async (target) => {
+        const collected: AITrendItem[] = [];
+        const ghSearch = rawQuery
+          ? `${rawQuery} ${target.ghQuery} pushed:>${sixtyDaysAgo} stars:>10`
+          : `${target.ghQuery} pushed:>${sixtyDaysAgo} stars:>15`;
+
+        const [ghRes, hnRes] = await Promise.allSettled([
+          fetch(
+            `https://api.github.com/search/repositories?q=${encodeURIComponent(ghSearch)}&sort=stars&order=desc&per_page=4&page=${ghPage}`,
+            { signal: AbortSignal.timeout(5500), headers: ghHeaders }
+          ),
+          fetch(
+            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(
+              rawQuery ? `${rawQuery} ${target.hnQuery}` : target.hnQuery
+            )}&tags=story&numericFilters=${encodeURIComponent(`created_at_i>${ninetyDaysAgoUnix},points>15`)}&hitsPerPage=3&page=${ghPage - 1}`,
+            { signal: AbortSignal.timeout(5000) }
+          ),
+        ]);
+
+        if (ghRes.status === 'fulfilled' && ghRes.value.ok) {
+          const data = await ghRes.value.json();
+          const repos = Array.isArray(data.items) ? data.items : [];
+          for (const r of repos.slice(0, 3)) {
+            const stars = r.stargazers_count || 0;
+            collected.push({
+              id: `rec-gh-${r.id}`,
+              title: r.name,
+              category: 'recommended',
+              categoryLabel: 'Para ti',
+              signalLabel: `★ ${formatCompactCount(stars)} · ${target.label}`,
+              matchReason: `Recomendado para ${target.label}`,
+              summary:
+                r.description ||
+                `Herramienta/plugin en ${r.language || 'Open Source'} útil para ${target.label}.`,
+              whyItMatters: `Encaja con tu configuración (${target.label}) y tiene actividad reciente (${formatRelativeDays(r.pushed_at)}).`,
+              howToApply:
+                target.kind === 'pc'
+                  ? `Evalúa correrlo localmente aprovechando ${target.label}.`
+                  : target.kind === 'project'
+                  ? `Revisa si puedes integrarlo como mejora o plugin en ${target.label}.`
+                  : `Explora cómo conectarlo o usarlo como skill/plugin junto a ${target.label}.`,
+              difficulty: 'Intermedio',
+              stars,
+              publishedAt: r.pushed_at || r.updated_at || new Date().toISOString(),
+              sources: [
+                { title: `GitHub: ${r.full_name}`, url: r.html_url },
+                ...(r.homepage ? [{ title: 'Sitio / Docs oficiales', url: r.homepage }] : []),
+              ],
+            });
+          }
+        }
+
+        if (hnRes.status === 'fulfilled' && hnRes.value.ok) {
+          const hnData = await hnRes.value.json();
+          const hits = Array.isArray(hnData.hits) ? hnData.hits : [];
+          for (const h of hits.filter((x: any) => Boolean(x.title)).slice(0, 2)) {
+            const points = h.points || 0;
+            const url = h.url || `https://news.ycombinator.com/item?id=${h.objectID}`;
+            collected.push({
+              id: `rec-hn-${h.objectID}`,
+              title: h.title,
+              category: 'recommended',
+              categoryLabel: 'Para ti',
+              signalLabel: `▲ ${points} · ${target.label}`,
+              matchReason: `Recomendado para ${target.label}`,
+              summary: `Avance o herramienta relevante para ${target.label} (${points} votos en Hacker News, ${formatRelativeDays(h.created_at)}).`,
+              whyItMatters: `Seleccionado por afinidad directa con ${target.label}.`,
+              howToApply: `Abre la ficha en español para ver si aporta un upgrade a ${target.label}.`,
+              difficulty: 'Intermedio',
+              points,
+              publishedAt: h.created_at || new Date().toISOString(),
+              sources: [
+                { title: 'Fuente / Artículo original', url },
+                {
+                  title: `Debate en Hacker News (${h.num_comments || 0} comentarios)`,
+                  url: `https://news.ycombinator.com/item?id=${h.objectID}`,
+                },
+              ],
+            });
+          }
+        }
+
+        return collected;
+      })
+    );
+
+    for (const res of perTargetResults) {
+      if (res.status === 'fulfilled') {
+        items.push(...res.value);
+      }
+    }
+
+    const uniqueRecs = Array.from(new Map(items.map((i) => [i.id, i])).values());
+    return {
+      items: uniqueRecs,
+      liveSourcesCount: uniqueRecs.length,
+      searchedAt: new Date().toISOString(),
+      page,
+      hasMore: uniqueRecs.length > 0 && page < 10,
+    };
+  }
 
   // 1. GitHub Emergentes: repos nuevos de IA creados en los últimos 45 días ordenados por estrellas
   if (category === 'all' || category === 'rising') {
@@ -1941,7 +2166,8 @@ async function extractRealSourceContext(trend: AITrendItem): Promise<{
   const bullets: string[] = [];
 
   // Si GitHub ya trae descripción real (no genérica de HN), incluirla como base
-  if (trend.summary && !trend.id.startsWith('hn-trend-') && trend.summary.length > 20) {
+  const isHnItem = trend.id.startsWith('hn-trend-') || trend.id.startsWith('rec-hn-');
+  if (trend.summary && !isHnItem && trend.summary.length > 20) {
     paragraphs.push(decodeHtmlEntities(trend.summary));
   }
 
@@ -1978,8 +2204,8 @@ async function extractRealSourceContext(trend: AITrendItem): Promise<{
   }
 
   // 2. Si es una noticia de Hacker News, leer texto del post (Show HN / Ask HN) o artículo original
-  if (trend.id.startsWith('hn-trend-')) {
-    const objectId = trend.id.replace('hn-trend-', '');
+  if (isHnItem) {
+    const objectId = trend.id.replace(/^(hn-trend-|rec-hn-)/, '');
     try {
       const itemRes = await fetch(`https://hn.algolia.com/api/v1/items/${objectId}`, {
         signal: AbortSignal.timeout(4000),

@@ -17,11 +17,19 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AITrendCategory, AITrendItem, QuizSession, StudyBundle } from '../types';
+import type {
+  AITrendCategory,
+  AITrendItem,
+  QuizSession,
+  StudyBundle,
+  UserSetupProfile,
+} from '../types';
 
 interface AINewsViewProps {
   savedTrends: AITrendItem[];
   dismissedIds: string[];
+  userSetup: UserSetupProfile;
+  onOpenSettings: () => void;
   onToggleSaveTrend: (trend: AITrendItem) => void;
   onDismissTrend: (trend: AITrendItem) => void;
   masteryByTrend: Record<string, number>;
@@ -32,6 +40,8 @@ interface AINewsViewProps {
 export const AINewsView: React.FC<AINewsViewProps> = ({
   savedTrends,
   dismissedIds,
+  userSetup,
+  onOpenSettings,
   onToggleSaveTrend,
   onDismissTrend,
   masteryByTrend,
@@ -115,14 +125,20 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
         setLoadingTrends(true);
         setPage(1);
         setHasMore(true);
-        setSearchStage('Buscando repositorios emergentes y más votados de IA en GitHub...');
+        setSearchStage(
+          cat === 'recommended'
+            ? 'Buscando plugins, skills y mejoras para tu PC, plataformas y proyectos...'
+            : 'Buscando repositorios emergentes y más votados de IA en GitHub...'
+        );
       }
 
       const timer = append
         ? null
         : setTimeout(() => {
             setSearchStage(
-              'Filtrando tendencias reales de los últimos 30 días en Hacker News (>50 votos)...'
+              cat === 'recommended'
+                ? 'Cruzando novedades con tu hardware, suscripciones y proyectos activos...'
+                : 'Filtrando tendencias reales de los últimos 30 días en Hacker News (>50 votos)...'
             );
           }, 800);
 
@@ -130,7 +146,12 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
         const res = await fetch('/api/v1/ai-trends/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ category: cat, query: query.trim(), page: targetPage }),
+          body: JSON.stringify({
+            category: cat,
+            query: query.trim(),
+            page: targetPage,
+            ...(cat === 'recommended' ? { userSetup } : {}),
+          }),
         });
         const data = await res.json();
         if (data.success && data.data) {
@@ -158,7 +179,7 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
         setLoadingMore(false);
       }
     },
-    [category, searchQuery, onNotify]
+    [category, searchQuery, userSetup, onNotify]
   );
 
   useEffect(() => {
@@ -297,6 +318,7 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
 
   const filterTabs: Array<{ id: AITrendCategory; label: string }> = [
     { id: 'all', label: 'Todas' },
+    { id: 'recommended', label: '✨ Para mí' },
     { id: 'rising', label: 'Emergentes' },
     { id: 'github', label: 'GitHub Top' },
     { id: 'community', label: 'Comunidad HN' },
@@ -729,6 +751,30 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
             );
           })}
         </div>
+
+        {category === 'recommended' && (
+          <div className="rounded-xl bg-[#f4fdfb] border border-[#b9e7e0] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-[#078e85] m-0 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Recomendaciones cruzadas con tu setup
+              </p>
+              <p className="text-[11px] text-[#4c5b6e] m-0">
+                {userSetup.pc.gpu || userSetup.pc.cpu
+                  ? `PC: ${[userSetup.pc.cpu, userSetup.pc.gpu, userSetup.pc.ram].filter(Boolean).join(' · ')} · `
+                  : 'PC sin completar · '}
+                {userSetup.platforms.length} plataformas · {userSetup.projects.length} proyectos
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="rounded-lg border border-[#b9e7e0] bg-white hover:bg-[#e6f8f4] px-3 py-1.5 text-[11px] font-bold text-[#078e85] transition cursor-pointer"
+            >
+              Editar mi PC y plataformas
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Loader de búsqueda */}

@@ -21,6 +21,7 @@ import type {
   RepoReadResult,
   ShiftOverrideEntry,
   ShiftSettings,
+  UserSetupProfile,
 } from './types';
 import {
   formatChileDate,
@@ -55,7 +56,27 @@ const STUDY_MASTERY_STORAGE_KEY = 'operion-study-mastery-v1';
 const TREND_MASTERY_STORAGE_KEY = 'operion-trend-mastery-v1';
 const SAVED_TRENDS_STORAGE_KEY = 'operion-saved-trends-v1';
 const DISMISSED_TRENDS_STORAGE_KEY = 'operion-dismissed-trends-v1';
+const USER_SETUP_STORAGE_KEY = 'operion-user-setup-v1';
 const THEME_STORAGE_KEY = 'operion-theme-v1';
+
+const DEFAULT_USER_SETUP: UserSetupProfile = {
+  pc: {
+    cpu: '',
+    gpu: '',
+    ram: '',
+    os: 'Windows 11',
+    notes: '',
+  },
+  platforms: ['Gemini Pro', 'Antigravity', 'Google Drive', 'NotebookLM', 'GitHub', 'Vercel', 'Firebase'],
+  projects: [
+    {
+      id: 'setup-proj-operion',
+      name: 'Operion',
+      stack: 'React, Vite, TypeScript, Firebase, Vercel',
+      goal: 'Calendario personal, proyectos IA y radar de tendencias',
+    },
+  ],
+};
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('home');
@@ -138,6 +159,22 @@ export default function App() {
     }
   });
 
+  // Perfil de PC, plataformas de pago y proyectos para recomendaciones personalizadas
+  const [userSetup, setUserSetup] = useState<UserSetupProfile>(() => {
+    try {
+      const raw = localStorage.getItem(USER_SETUP_STORAGE_KEY);
+      if (!raw) return DEFAULT_USER_SETUP;
+      const parsed = JSON.parse(raw);
+      return {
+        pc: { ...DEFAULT_USER_SETUP.pc, ...(parsed.pc || {}) },
+        platforms: Array.isArray(parsed.platforms) ? parsed.platforms : DEFAULT_USER_SETUP.platforms,
+        projects: Array.isArray(parsed.projects) ? parsed.projects : DEFAULT_USER_SETUP.projects,
+      };
+    } catch {
+      return DEFAULT_USER_SETUP;
+    }
+  });
+
   // Estado de sincronización en la nube (Firebase Auth + Firestore)
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
@@ -154,6 +191,7 @@ export default function App() {
     masteryByProject,
     masteryByTrend,
     aiProfile,
+    userSetup,
     theme,
   };
 
@@ -211,6 +249,14 @@ export default function App() {
       // ignore
     }
   }, [dismissedTrendIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_SETUP_STORAGE_KEY, JSON.stringify(userSetup));
+    } catch {
+      // ignore
+    }
+  }, [userSetup]);
 
   // Suscripción a Firebase Auth + resolver retorno si se usó redirección
   useEffect(() => {
@@ -300,6 +346,17 @@ export default function App() {
         if (remote.masteryByProject) setMasteryByProject(remote.masteryByProject);
         if (remote.masteryByTrend) setMasteryByTrend(remote.masteryByTrend);
         if (remote.aiProfile !== undefined) setAiProfile(remote.aiProfile);
+        if (remote.userSetup) {
+          setUserSetup({
+            pc: { ...DEFAULT_USER_SETUP.pc, ...(remote.userSetup.pc || {}) },
+            platforms: Array.isArray(remote.userSetup.platforms)
+              ? remote.userSetup.platforms
+              : DEFAULT_USER_SETUP.platforms,
+            projects: Array.isArray(remote.userSetup.projects)
+              ? remote.userSetup.projects
+              : DEFAULT_USER_SETUP.projects,
+          });
+        }
         if (remote.theme === 'dark' || remote.theme === 'light') setTheme(remote.theme);
 
         cloudReadyRef.current = true;
@@ -364,6 +421,7 @@ export default function App() {
     masteryByProject,
     masteryByTrend,
     aiProfile,
+    userSetup,
     theme,
   ]);
 
@@ -950,6 +1008,8 @@ export default function App() {
           <AINewsView
             savedTrends={savedTrends}
             dismissedIds={dismissedTrendIds}
+            userSetup={userSetup}
+            onOpenSettings={() => setActiveView('settings')}
             onToggleSaveTrend={handleToggleSaveTrend}
             onDismissTrend={handleDismissTrend}
             masteryByTrend={masteryByTrend}
@@ -966,6 +1026,9 @@ export default function App() {
             theme={theme}
             onChangeTheme={setTheme}
             onUpdateShiftSettings={handleUpdateShiftSettings}
+            userSetup={userSetup}
+            onUpdateUserSetup={setUserSetup}
+            projects={projects}
             cloudUserEmail={cloudUser?.email || null}
             cloudUserName={cloudUser?.displayName || null}
             syncStatus={syncStatus}

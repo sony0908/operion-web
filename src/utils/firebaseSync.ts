@@ -12,7 +12,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getFirestore, onSnapshot, setDoc } from 'firebase/firestore';
-import type { AILearningProfile, AITrendItem } from '../types';
+import type { AILearningProfile, AITrendItem, UserSetupProfile } from '../types';
 import type { loadCalendarState } from './shifts';
 
 type CalendarStateSnapshot = ReturnType<typeof loadCalendarState>;
@@ -45,6 +45,7 @@ export interface CloudUserState {
   masteryByProject?: Record<string, number>;
   masteryByTrend?: Record<string, number>;
   aiProfile?: AILearningProfile | null;
+  userSetup?: UserSetupProfile;
   theme?: 'light' | 'dark';
   updatedAt?: number;
   updatedByDevice?: string;

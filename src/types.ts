@@ -252,14 +252,34 @@ export interface QuizSession {
   evaluation?: QuizEvaluation;
 }
 
-export type AITrendCategory = 'all' | 'saved' | 'rising' | 'github' | 'community';
+export type AITrendCategory = 'all' | 'recommended' | 'saved' | 'rising' | 'github' | 'community';
+
+export interface UserSetupProject {
+  id: string;
+  name: string;
+  stack: string;
+  goal?: string;
+}
+
+export interface UserSetupProfile {
+  pc: {
+    cpu: string;
+    gpu: string;
+    ram: string;
+    os: string;
+    notes: string;
+  };
+  platforms: string[];
+  projects: UserSetupProject[];
+}
 
 export interface AITrendItem {
   id: string;
   title: string;
-  category: 'rising' | 'github' | 'community' | 'custom';
+  category: 'rising' | 'github' | 'community' | 'recommended' | 'custom';
   categoryLabel: string;
   signalLabel: string;
+  matchReason?: string;
   summary: string;
   whyItMatters: string;
   howToApply: string;
