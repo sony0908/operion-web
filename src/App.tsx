@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Brain,
@@ -9,8 +9,10 @@ import {
   Settings,
   X,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
   AILearningProfile,
+  AITrendItem,
   DayEntryType,
   GeneratedSkillDraft,
   GitHubRepoSummary,
@@ -25,6 +27,16 @@ import {
   loadCalendarState,
   saveCalendarState,
 } from './utils/shifts';
+import {
+  CLIENT_DEVICE_ID,
+  saveUserCloudState,
+  signInWithGoogleCloud,
+  signOutGoogleCloud,
+  subscribeAuthUser,
+  subscribeUserCloudState,
+  type CloudUserState,
+  type SyncStatus,
+} from './utils/firebaseSync';
 import { HomeCalendarView } from './components/HomeCalendarView';
 import { ProjectsControlView } from './components/ProjectsControlView';
 import { AILearningView } from './components/AILearningView';
@@ -39,6 +51,8 @@ type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'ai-news' | 's
 const AI_LEARNING_STORAGE_KEY = 'operion-ai-learning-v1';
 const STUDY_MASTERY_STORAGE_KEY = 'operion-study-mastery-v1';
 const TREND_MASTERY_STORAGE_KEY = 'operion-trend-mastery-v1';
+const SAVED_TRENDS_STORAGE_KEY = 'operion-saved-trends-v1';
+const DISMISSED_TRENDS_STORAGE_KEY = 'operion-dismissed-trends-v1';
 const THEME_STORAGE_KEY = 'operion-theme-v1';
 
 export default function App() {
@@ -103,6 +117,44 @@ export default function App() {
     }
   });
 
+  // Tarjetas guardadas y descartadas de IA Novedades (sincronizadas con Firebase)
+  const [savedTrends, setSavedTrends] = useState<AITrendItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_TRENDS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [dismissedTrendIds, setDismissedTrendIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(DISMISSED_TRENDS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Estado de sincronización en la nube (Firebase Auth + Firestore)
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const cloudReadyRef = useRef(false);
+  const suppressCloudPushRef = useRef(false);
+  const latestLocalStateRef = useRef<CloudUserState>({});
+
+  latestLocalStateRef.current = {
+    calendarState,
+    savedTrends,
+    dismissedTrendIds,
+    masteryByProject,
+    masteryByTrend,
+    aiProfile,
+    theme,
+  };
+
   // Toast estilo operion-app
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const showToast = (msg: string) => {
@@ -141,6 +193,227 @@ export default function App() {
       // ignore
     }
   }, [masteryByTrend]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_TRENDS_STORAGE_KEY, JSON.stringify(savedTrends));
+    } catch {
+      // ignore
+    }
+  }, [savedTrends]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DISMISSED_TRENDS_STORAGE_KEY, JSON.stringify(dismissedTrendIds));
+    } catch {
+      // ignore
+    }
+  }, [dismissedTrendIds]);
+
+  // Suscripción a Firebase Auth
+  useEffect(() => {
+    const unsub = subscribeAuthUser((user) => {
+      setCloudUser(user);
+      if (!user) {
+        cloudReadyRef.current = false;
+        setSyncStatus('disconnected');
+        setSyncError(null);
+      } else {
+        setSyncStatus('connecting');
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Suscripción en tiempo real a Firestore cuando hay sesión iniciada
+  useEffect(() => {
+    if (!cloudUser) return;
+    let firstSnapshot = true;
+
+    const unsub = subscribeUserCloudState(
+      cloudUser.uid,
+      async (remote) => {
+        setSyncError(null);
+
+        if (!remote) {
+          // Primer inicio de sesión: subir datos locales actuales a la nube
+          cloudReadyRef.current = true;
+          setSyncStatus('syncing');
+          try {
+            await saveUserCloudState(cloudUser.uid, latestLocalStateRef.current);
+            setSyncStatus('synced');
+            setLastSyncedAt(Date.now());
+          } catch (err: any) {
+            setSyncStatus('error');
+            setSyncError(
+              err?.code === 'permission-denied'
+                ? 'Permiso denegado en Firestore: verifica que hayas publicado las reglas de seguridad en Firebase.'
+                : `Error al subir datos iniciales: ${err?.message || 'desconocido'}`
+            );
+          }
+          firstSnapshot = false;
+          return;
+        }
+
+        // Ignorar eco de nuestra propia escritura si ya estamos hidratados
+        if (!firstSnapshot && remote.updatedByDevice === CLIENT_DEVICE_ID) {
+          setSyncStatus('synced');
+          setLastSyncedAt(remote.updatedAt || Date.now());
+          return;
+        }
+
+        suppressCloudPushRef.current = true;
+        const local = latestLocalStateRef.current;
+
+        // Fusionar guardadas y descartadas en la primera carga para no perder datos locales
+        let needsMergePush = false;
+        let nextSaved = Array.isArray(remote.savedTrends) ? remote.savedTrends : [];
+        let nextDismissed = Array.isArray(remote.dismissedTrendIds) ? remote.dismissedTrendIds : [];
+
+        if (firstSnapshot) {
+          const remoteSavedIds = new Set(nextSaved.map((t) => t.id));
+          const extraLocalSaved = (local.savedTrends || []).filter((t) => !remoteSavedIds.has(t.id));
+          if (extraLocalSaved.length > 0) {
+            nextSaved = [...extraLocalSaved, ...nextSaved];
+            needsMergePush = true;
+          }
+          const remoteDismissedSet = new Set(nextDismissed);
+          const extraLocalDismissed = (local.dismissedTrendIds || []).filter(
+            (id) => !remoteDismissedSet.has(id)
+          );
+          if (extraLocalDismissed.length > 0) {
+            nextDismissed = [...nextDismissed, ...extraLocalDismissed];
+            needsMergePush = true;
+          }
+        }
+
+        if (remote.calendarState) setCalendarState(remote.calendarState);
+        setSavedTrends(nextSaved);
+        setDismissedTrendIds(nextDismissed);
+        if (remote.masteryByProject) setMasteryByProject(remote.masteryByProject);
+        if (remote.masteryByTrend) setMasteryByTrend(remote.masteryByTrend);
+        if (remote.aiProfile !== undefined) setAiProfile(remote.aiProfile);
+        if (remote.theme === 'dark' || remote.theme === 'light') setTheme(remote.theme);
+
+        cloudReadyRef.current = true;
+        firstSnapshot = false;
+        setSyncStatus('synced');
+        setLastSyncedAt(remote.updatedAt || Date.now());
+
+        setTimeout(() => {
+          suppressCloudPushRef.current = false;
+          if (needsMergePush) {
+            saveUserCloudState(cloudUser.uid, {
+              ...latestLocalStateRef.current,
+              savedTrends: nextSaved,
+              dismissedTrendIds: nextDismissed,
+            }).catch(() => {
+              // ignore merge push error
+            });
+          }
+        }, 120);
+      },
+      (err: any) => {
+        setSyncStatus('error');
+        setSyncError(
+          err?.code === 'permission-denied'
+            ? 'Permiso denegado en Firestore: publica las reglas de seguridad en tu consola de Firebase (Firestore → Reglas).'
+            : `No se pudo sincronizar con Firestore: ${err?.message || 'error de red'}`
+        );
+      }
+    );
+
+    return () => unsub();
+  }, [cloudUser]);
+
+  // Subida automática con debounce cuando cambia cualquier dato local
+  useEffect(() => {
+    if (!cloudUser || !cloudReadyRef.current || suppressCloudPushRef.current) return;
+
+    const timer = setTimeout(async () => {
+      if (suppressCloudPushRef.current) return;
+      setSyncStatus('syncing');
+      try {
+        await saveUserCloudState(cloudUser.uid, latestLocalStateRef.current);
+        setSyncStatus('synced');
+        setLastSyncedAt(Date.now());
+        setSyncError(null);
+      } catch (err: any) {
+        setSyncStatus('error');
+        setSyncError(
+          err?.code === 'permission-denied'
+            ? 'Permiso denegado en Firestore: revisa las reglas de seguridad en Firebase.'
+            : `Error al guardar en la nube: ${err?.message || 'error de red'}`
+        );
+      }
+    }, 700);
+
+    return () => clearTimeout(timer);
+  }, [
+    cloudUser,
+    calendarState,
+    savedTrends,
+    dismissedTrendIds,
+    masteryByProject,
+    masteryByTrend,
+    aiProfile,
+    theme,
+  ]);
+
+  const handleSignInGoogle = async () => {
+    try {
+      const user = await signInWithGoogleCloud();
+      if (user) {
+        showToast(`Conectado como ${user.email || user.displayName || 'Google'}. Sincronizando...`);
+      }
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/unauthorized-domain') {
+        showToast('Agrega operion-web-one.vercel.app en Dominios autorizados de Firebase Auth.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        showToast('Inicio de sesión cancelado.');
+      } else {
+        showToast(`No se pudo iniciar sesión: ${err?.message || code}`);
+      }
+    }
+  };
+
+  const handleSignOutGoogle = async () => {
+    await signOutGoogleCloud();
+    showToast('Sesión cerrada. Operion sigue funcionando en modo local.');
+  };
+
+  const handleForceSync = async () => {
+    if (!cloudUser) return;
+    setSyncStatus('syncing');
+    try {
+      await saveUserCloudState(cloudUser.uid, latestLocalStateRef.current);
+      setSyncStatus('synced');
+      setLastSyncedAt(Date.now());
+      setSyncError(null);
+      showToast('Datos sincronizados con Firebase.');
+    } catch (err: any) {
+      setSyncStatus('error');
+      setSyncError(err?.message || 'Error al sincronizar.');
+      showToast('No se pudo sincronizar con Firebase.');
+    }
+  };
+
+  const handleToggleSaveTrend = (trend: AITrendItem) => {
+    const exists = savedTrends.some((t) => t.id === trend.id);
+    if (exists) {
+      setSavedTrends((prev) => prev.filter((t) => t.id !== trend.id));
+      showToast('Tarjeta quitada de Guardadas.');
+    } else {
+      setSavedTrends((prev) => [trend, ...prev]);
+      showToast('Tarjeta movida a Guardadas.');
+    }
+  };
+
+  const handleDismissTrend = (trend: AITrendItem) => {
+    setDismissedTrendIds((prev) => (prev.includes(trend.id) ? prev : [...prev, trend.id]));
+    showToast('Tarjeta descartada de novedades.');
+  };
 
   // Cargar proyectos y repositorios al iniciar
   useEffect(() => {
@@ -561,10 +834,32 @@ export default function App() {
         </nav>
 
         <div className="mt-auto pt-6 border-t border-[#1e3146] space-y-2">
-          <div className="text-[11px] text-[#718197] flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#45d3a7] inline-block" />
-            Guardado en este dispositivo
-          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectNav('settings')}
+            className="w-full text-left text-[11px] text-[#9dacbd] hover:text-white flex items-center gap-2 cursor-pointer bg-transparent border-0 p-0"
+          >
+            <span
+              className={`w-2 h-2 rounded-full inline-block shrink-0 ${
+                syncStatus === 'synced'
+                  ? 'bg-[#45d3a7]'
+                  : syncStatus === 'syncing' || syncStatus === 'connecting'
+                  ? 'bg-[#38bdf8]'
+                  : syncStatus === 'error'
+                  ? 'bg-[#f87171]'
+                  : 'bg-[#64748b]'
+              }`}
+            />
+            <span className="truncate">
+              {cloudUser
+                ? syncStatus === 'synced'
+                  ? `Sincronizado · ${cloudUser.email || 'Google'}`
+                  : syncStatus === 'error'
+                  ? 'Error de sync · revisar Ajustes'
+                  : 'Sincronizando con Firebase...'
+                : 'Solo local · Conectar en Ajustes'}
+            </span>
+          </button>
           <p className="text-[10px] text-[#5c6f85] m-0">
             Operion v2 · Turnos, Proyectos e IA
           </p>
@@ -633,6 +928,10 @@ export default function App() {
 
         {activeView === 'ai-news' && (
           <AINewsView
+            savedTrends={savedTrends}
+            dismissedIds={dismissedTrendIds}
+            onToggleSaveTrend={handleToggleSaveTrend}
+            onDismissTrend={handleDismissTrend}
             masteryByTrend={masteryByTrend}
             onUpdateTrendMastery={(trendId, scorePct) =>
               setMasteryByTrend((prev) => ({ ...prev, [trendId]: scorePct }))
@@ -647,6 +946,14 @@ export default function App() {
             theme={theme}
             onChangeTheme={setTheme}
             onUpdateShiftSettings={handleUpdateShiftSettings}
+            cloudUserEmail={cloudUser?.email || null}
+            cloudUserName={cloudUser?.displayName || null}
+            syncStatus={syncStatus}
+            syncError={syncError}
+            lastSyncedAt={lastSyncedAt}
+            onSignInGoogle={handleSignInGoogle}
+            onSignOutGoogle={handleSignOutGoogle}
+            onForceSync={handleForceSync}
             onNotify={showToast}
           />
         )}

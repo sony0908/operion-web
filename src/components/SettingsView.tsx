@@ -1,12 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Database, Github, Loader2, Moon, RefreshCw, Sparkles, Sun, BookOpen } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Cloud,
+  CloudOff,
+  Database,
+  Github,
+  Loader2,
+  LogIn,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Sparkles,
+  Sun,
+  BookOpen,
+} from 'lucide-react';
 import type { ActivityLog, ShiftCycle, ShiftSettings } from '../types';
+import type { SyncStatus } from '../utils/firebaseSync';
 
 interface SettingsViewProps {
   shiftSettings: ShiftSettings;
   theme: 'light' | 'dark';
   onChangeTheme: (next: 'light' | 'dark') => void;
   onUpdateShiftSettings: (next: ShiftSettings) => void;
+  cloudUserEmail: string | null;
+  cloudUserName: string | null;
+  syncStatus: SyncStatus;
+  syncError: string | null;
+  lastSyncedAt: number | null;
+  onSignInGoogle: () => Promise<void>;
+  onSignOutGoogle: () => Promise<void>;
+  onForceSync: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -15,12 +39,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   onChangeTheme,
   onUpdateShiftSettings,
+  cloudUserEmail,
+  cloudUserName,
+  syncStatus,
+  syncError,
+  lastSyncedAt,
+  onSignInGoogle,
+  onSignOutGoogle,
+  onForceSync,
   onNotify,
 }) => {
   const [status, setStatus] = useState<any>(null);
   const [activity, setActivity] = useState<ActivityLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [testingService, setTestingService] = useState<'github' | 'supabase' | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
 
   const [anchorDate, setAnchorDate] = useState(shiftSettings.anchorDate);
   const [anchorCycle, setAnchorCycle] = useState<ShiftCycle>(shiftSettings.anchorCycle);
@@ -70,6 +103,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onNotify('Configuración de turnos guardada.');
   };
 
+  const handleGoogleLoginClick = async () => {
+    setAuthBusy(true);
+    try {
+      await onSignInGoogle();
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleLogoutClick = async () => {
+    setAuthBusy(true);
+    try {
+      await onSignOutGoogle();
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const syncBadge =
+    syncStatus === 'synced'
+      ? { label: 'SINCRONIZADO', cls: 'bg-[#e6f8f4] text-[#078e85]' }
+      : syncStatus === 'syncing' || syncStatus === 'connecting'
+      ? { label: 'SINCRONIZANDO...', cls: 'bg-[#e8f4fd] text-[#1d6fa5]' }
+      : syncStatus === 'error'
+      ? { label: 'ERROR REGLAS/RED', cls: 'bg-[#fdecec] text-[#b91c1c]' }
+      : { label: 'SOLO LOCAL', cls: 'bg-[#f2f5f7] text-[#6f7f90]' };
+
   return (
     <section className="mx-auto max-w-[1230px] px-4 sm:px-10 py-6 sm:py-10 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -89,6 +149,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'operion-spinner' : ''}`} />
           Actualizar estado
         </button>
+      </div>
+
+      {/* Sincronización en la nube (Firebase Firestore + Google Auth) */}
+      <div className="rounded-[14px] bg-white border border-[#b9e7e0] p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-[#e6f8f4] text-[#078e85] grid place-items-center shrink-0">
+              {cloudUserEmail ? <Cloud className="w-5 h-5" /> : <CloudOff className="w-5 h-5" />}
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-[#172334] m-0">
+                  Sincronización celular ↔ PC (Firebase)
+                </h2>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${syncBadge.cls}`}>
+                  {syncBadge.label}
+                </span>
+              </div>
+              <p className="text-xs text-[#6f7f90] m-0 mt-0.5">
+                {cloudUserEmail
+                  ? `Conectado como ${cloudUserName ? `${cloudUserName} (${cloudUserEmail})` : cloudUserEmail}${
+                      lastSyncedAt
+                        ? ` · Última sync ${new Date(lastSyncedAt).toLocaleTimeString('es-CL', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}`
+                        : ''
+                    }`
+                  : 'Inicia sesión con tu cuenta de Google en el celular y en el PC para sincronizar en tiempo real turnos, notas, emojis y tarjetas guardadas/descartadas.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {cloudUserEmail ? (
+              <>
+                <button
+                  type="button"
+                  disabled={authBusy || syncStatus === 'syncing'}
+                  onClick={onForceSync}
+                  className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#b9e7e0] bg-[#f4fdfb] hover:bg-[#e6f8f4] px-3.5 py-2 text-xs font-bold text-[#078e85] transition cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'operion-spinner' : ''}`} />
+                  Sincronizar ahora
+                </button>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleGoogleLogoutClick}
+                  className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#dce4ea] bg-white hover:bg-[#f6f8fa] px-3.5 py-2 text-xs font-bold text-[#172334] transition cursor-pointer disabled:opacity-60"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Cerrar sesión
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleGoogleLoginClick}
+                className="inline-flex items-center gap-2 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-60 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[0_6px_12px_rgba(19,184,166,0.22)] transition cursor-pointer"
+              >
+                {authBusy ? <Loader2 className="w-4 h-4 operion-spinner" /> : <LogIn className="w-4 h-4" />}
+                Iniciar sesión con Google
+              </button>
+            )}
+          </div>
+        </div>
+
+        {syncError && (
+          <div className="rounded-lg bg-[#fff5f5] border border-[#f5c2c7] px-3.5 py-2.5 text-xs text-[#9b1c1c]">
+            {syncError}
+          </div>
+        )}
       </div>
 
       {/* Apariencia: Modo Claro / Modo Oscuro opcional */}

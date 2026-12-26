@@ -19,16 +19,21 @@ import {
 } from 'lucide-react';
 import type { AITrendCategory, AITrendItem, QuizSession, StudyBundle } from '../types';
 
-const SAVED_TRENDS_STORAGE_KEY = 'operion-saved-trends-v1';
-const DISMISSED_TRENDS_STORAGE_KEY = 'operion-dismissed-trends-v1';
-
 interface AINewsViewProps {
+  savedTrends: AITrendItem[];
+  dismissedIds: string[];
+  onToggleSaveTrend: (trend: AITrendItem) => void;
+  onDismissTrend: (trend: AITrendItem) => void;
   masteryByTrend: Record<string, number>;
   onUpdateTrendMastery: (trendId: string, scorePct: number) => void;
   onNotify: (msg: string) => void;
 }
 
 export const AINewsView: React.FC<AINewsViewProps> = ({
+  savedTrends,
+  dismissedIds,
+  onToggleSaveTrend,
+  onDismissTrend,
   masteryByTrend,
   onUpdateTrendMastery,
   onNotify,
@@ -42,26 +47,6 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
   const [hasMore, setHasMore] = useState(true);
   const [searchStage, setSearchStage] = useState('');
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
-
-  // Tarjetas guardadas para investigar después (persistidas en localStorage)
-  const [savedTrends, setSavedTrends] = useState<AITrendItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(SAVED_TRENDS_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Tarjetas descartadas con "X" (persistidas en localStorage para no volver a mostrarlas)
-  const [dismissedIds, setDismissedIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(DISMISSED_TRENDS_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
 
   const [selectedTrend, setSelectedTrend] = useState<AITrendItem | null>(null);
   const [summariesByTrend, setSummariesByTrend] = useState<
@@ -77,44 +62,20 @@ export const AINewsView: React.FC<AINewsViewProps> = ({
   const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [evaluatingQuiz, setEvaluatingQuiz] = useState(false);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(SAVED_TRENDS_STORAGE_KEY, JSON.stringify(savedTrends));
-    } catch {
-      // ignore storage errors
-    }
-  }, [savedTrends]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(DISMISSED_TRENDS_STORAGE_KEY, JSON.stringify(dismissedIds));
-    } catch {
-      // ignore storage errors
-    }
-  }, [dismissedIds]);
-
   const isTrendSaved = (id: string) => savedTrends.some((t) => t.id === id);
 
   const handleToggleSave = (trend: AITrendItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    const exists = isTrendSaved(trend.id);
-    if (exists) {
-      setSavedTrends((prev) => prev.filter((t) => t.id !== trend.id));
-      onNotify('Tarjeta quitada de Guardadas.');
-    } else {
-      setSavedTrends((prev) => [trend, ...prev]);
-      onNotify('Tarjeta movida a Guardadas.');
-    }
+    onToggleSaveTrend(trend);
   };
 
   const handleDismissTrend = (trend: AITrendItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setDismissedIds((prev) => (prev.includes(trend.id) ? prev : [...prev, trend.id]));
+    onDismissTrend(trend);
     setTrends((prev) => prev.filter((t) => t.id !== trend.id));
     if (selectedTrend?.id === trend.id) {
       setSelectedTrend(null);
     }
-    onNotify('Tarjeta descartada de novedades.');
   };
 
   const fetchSpanishSummary = async (trend: AITrendItem) => {
