@@ -29,6 +29,7 @@ interface SettingsViewProps {
   syncError: string | null;
   lastSyncedAt: number | null;
   onSignInGoogle: () => Promise<void>;
+  onSignInGoogleRedirect: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
   onForceSync: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -45,6 +46,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   syncError,
   lastSyncedAt,
   onSignInGoogle,
+  onSignInGoogleRedirect,
   onSignOutGoogle,
   onForceSync,
   onNotify,
@@ -107,6 +109,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAuthBusy(true);
     try {
       await onSignInGoogle();
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectClick = async () => {
+    setAuthBusy(true);
+    try {
+      await onSignInGoogleRedirect();
     } finally {
       setAuthBusy(false);
     }
@@ -205,15 +216,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleGoogleLoginClick}
-                className="inline-flex items-center gap-2 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-60 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[0_6px_12px_rgba(19,184,166,0.22)] transition cursor-pointer"
-              >
-                {authBusy ? <Loader2 className="w-4 h-4 operion-spinner" /> : <LogIn className="w-4 h-4" />}
-                Iniciar sesión con Google
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleGoogleLoginClick}
+                  className="inline-flex items-center gap-2 rounded-[9px] bg-[#13b8a6] hover:bg-[#078e85] disabled:opacity-60 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[0_6px_12px_rgba(19,184,166,0.22)] transition cursor-pointer"
+                >
+                  {authBusy ? <Loader2 className="w-4 h-4 operion-spinner" /> : <LogIn className="w-4 h-4" />}
+                  Iniciar sesión con Google
+                </button>
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleGoogleRedirectClick}
+                  className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#dce4ea] bg-white hover:bg-[#f6f8fa] disabled:opacity-60 px-3 py-2 text-xs font-bold text-[#4c5b6e] transition cursor-pointer"
+                  title="Usa esta opción si la ventana emergente se cierra sin iniciar sesión"
+                >
+                  Entrar en esta pestaña
+                </button>
+              </>
             )}
           </div>
         </div>

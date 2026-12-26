@@ -1,8 +1,11 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -53,7 +56,13 @@ export function subscribeAuthUser(callback: (user: User | null) => void): () => 
   return onAuthStateChanged(firebaseAuth, callback);
 }
 
+export async function resolveRedirectSignIn(): Promise<User | null> {
+  const result = await getRedirectResult(firebaseAuth);
+  return result?.user || null;
+}
+
 export async function signInWithGoogleCloud(): Promise<User | null> {
+  await setPersistence(firebaseAuth, browserLocalPersistence);
   try {
     const result = await signInWithPopup(firebaseAuth, googleProvider);
     return result.user;
@@ -68,6 +77,11 @@ export async function signInWithGoogleCloud(): Promise<User | null> {
     }
     throw err;
   }
+}
+
+export async function signInWithGoogleRedirect(): Promise<void> {
+  await setPersistence(firebaseAuth, browserLocalPersistence);
+  await signInWithRedirect(firebaseAuth, googleProvider);
 }
 
 export async function signOutGoogleCloud(): Promise<void> {

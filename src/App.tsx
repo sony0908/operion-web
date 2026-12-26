@@ -29,8 +29,10 @@ import {
 } from './utils/shifts';
 import {
   CLIENT_DEVICE_ID,
+  resolveRedirectSignIn,
   saveUserCloudState,
   signInWithGoogleCloud,
+  signInWithGoogleRedirect,
   signOutGoogleCloud,
   subscribeAuthUser,
   subscribeUserCloudState,
@@ -210,15 +212,20 @@ export default function App() {
     }
   }, [dismissedTrendIds]);
 
-  // Suscripción a Firebase Auth
+  // Suscripción a Firebase Auth + resolver retorno si se usó redirección
   useEffect(() => {
+    resolveRedirectSignIn().catch((err: any) => {
+      if (err?.code) {
+        setSyncError(`Error al volver del inicio de sesión (${err.code}): ${err.message || ''}`);
+      }
+    });
     const unsub = subscribeAuthUser((user) => {
       setCloudUser(user);
       if (!user) {
         cloudReadyRef.current = false;
         setSyncStatus('disconnected');
-        setSyncError(null);
       } else {
+        setSyncError(null);
         setSyncStatus('connecting');
       }
     });
@@ -361,6 +368,7 @@ export default function App() {
   ]);
 
   const handleSignInGoogle = async () => {
+    setSyncError(null);
     try {
       const user = await signInWithGoogleCloud();
       if (user) {
@@ -368,13 +376,25 @@ export default function App() {
       }
     } catch (err: any) {
       const code = String(err?.code || '');
+      let msg = `No se pudo iniciar sesión (${code || 'error'}): ${err?.message || ''}`;
       if (code === 'auth/unauthorized-domain') {
-        showToast('Agrega operion-web-one.vercel.app en Dominios autorizados de Firebase Auth.');
+        msg = 'Agrega operion-web-one.vercel.app en Dominios autorizados de Firebase Auth.';
       } else if (code === 'auth/popup-closed-by-user') {
-        showToast('Inicio de sesión cancelado.');
-      } else {
-        showToast(`No se pudo iniciar sesión: ${err?.message || code}`);
+        msg = 'La ventana emergente se cerró antes de completar el acceso. Prueba el botón "Entrar en esta pestaña".';
       }
+      setSyncError(msg);
+      showToast(msg);
+    }
+  };
+
+  const handleSignInGoogleRedirect = async () => {
+    setSyncError(null);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err: any) {
+      const msg = `No se pudo redirigir a Google: ${err?.message || err?.code || 'error'}`;
+      setSyncError(msg);
+      showToast(msg);
     }
   };
 
@@ -952,6 +972,7 @@ export default function App() {
             syncError={syncError}
             lastSyncedAt={lastSyncedAt}
             onSignInGoogle={handleSignInGoogle}
+            onSignInGoogleRedirect={handleSignInGoogleRedirect}
             onSignOutGoogle={handleSignOutGoogle}
             onForceSync={handleForceSync}
             onNotify={showToast}
