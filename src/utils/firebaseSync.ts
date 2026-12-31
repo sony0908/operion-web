@@ -11,8 +11,15 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getFirestore, onSnapshot, setDoc } from 'firebase/firestore';
-import type { AILearningProfile, AITrendItem, UserSetupProfile } from '../types';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getFirestore,
+  onSnapshot,
+  setDoc,
+} from 'firebase/firestore';
+import type { AILearningProfile, AITrendItem, UserSetupProfile, VoiceIdeaItem } from '../types';
 import type { loadCalendarState } from './shifts';
 
 type CalendarStateSnapshot = ReturnType<typeof loadCalendarState>;
@@ -46,6 +53,8 @@ export interface CloudUserState {
   masteryByTrend?: Record<string, number>;
   aiProfile?: AILearningProfile | null;
   userSetup?: UserSetupProfile;
+  voiceIdeas?: VoiceIdeaItem[];
+  voiceInboxKey?: string;
   theme?: 'light' | 'dark';
   updatedAt?: number;
   updatedByDevice?: string;
@@ -126,4 +135,45 @@ export async function saveUserCloudState(uid: string, state: CloudUserState): Pr
     })
   );
   await setDoc(ref, sanitized, { merge: true });
+}
+
+/**
+ * Escucha la bandeja directa de MacroDroid / Soundcore P40i en Firestore:
+ * voice_inbox/{inboxKey}/ideas
+ * Al recibir una nota de voz, la entrega a la app y la limpia de la bandeja.
+ */
+export function subscribeMacroDroidInbox(
+  inboxKey: string,
+  onIncoming: (entries: Array<{ id: string; text: string; createdAt: string }>) => void
+): () => void {
+  if (!inboxKey) return () => {};
+  const colRef = collection(firestoreDb, 'voice_inbox', inboxKey, 'ideas');
+  return onSnapshot(
+    colRef,
+    (snap) => {
+      if (snap.empty) return;
+      const incoming: Array<{ id: string; text: string; createdAt: string }> = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as any;
+        const text = String(data?.text || data?.idea || data?.content || '').trim();
+        if (text) {
+          incoming.push({
+            id: docSnap.id,
+            text,
+            createdAt: String(data?.createdAt || new Date().toISOString()),
+          });
+        }
+        // Limpiar el documento procesado para no duplicarlo en futuros dispositivos
+        deleteDoc(docSnap.ref).catch(() => {
+          // ignorar si las reglas solo permiten lectura/escritura
+        });
+      });
+      if (incoming.length > 0) {
+        onIncoming(incoming);
+      }
+    },
+    () => {
+      // silencioso si aún no se activan las reglas de voice_inbox en Firestore
+    }
+  );
 }

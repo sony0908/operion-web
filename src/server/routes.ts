@@ -25,6 +25,8 @@ import {
   generateTrendStudyBundle,
   generateTrendQuiz,
   summarizeTrendInSpanish,
+  organizeIdeaWithAI,
+  refineIdeaConversation,
 } from './aiAnalysis.js';
 
 export const apiRouter = Router();
@@ -435,6 +437,34 @@ apiRouter.post('/ai-trends/summarize', async (req: Request, res: Response) => {
     }
     const summary = await summarizeTrendInSpanish(trend);
     res.json({ success: true, data: summary });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// --- IDEAS Y VOZ (TRANSCRIPCIÓN, CHATS GEMINI, RESUMEN + PLAN DE ACCIÓN) ---
+
+apiRouter.post('/ideas/organize', async (req: Request, res: Response) => {
+  try {
+    const { rawText, chat, todayIso } = req.body || {};
+    if (!rawText || !String(rawText).trim()) {
+      return res.status(400).json({ success: false, error: 'rawText es requerido' });
+    }
+    const structured = await organizeIdeaWithAI({ rawText, chat, todayIso });
+    res.json({ success: true, data: structured });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+apiRouter.post('/ideas/refine', async (req: Request, res: Response) => {
+  try {
+    const { rawText, structured, chat, message } = req.body || {};
+    if (!message || !String(message).trim()) {
+      return res.status(400).json({ success: false, error: 'message es requerido' });
+    }
+    const result = await refineIdeaConversation({ rawText: rawText || '', structured, chat, message });
+    res.json({ success: true, data: result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

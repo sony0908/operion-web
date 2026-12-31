@@ -298,3 +298,35 @@ export interface ActivityLog {
   details: Record<string, any>;
   created_at: string;
 }
+
+export type IdeaStatus = 'inbox' | 'ready' | 'archived';
+export type IdeaKind = 'idea' | 'reminder' | 'calendar' | 'chat_import';
+
+export interface IdeaStructuredSummary {
+  title: string;
+  kind: IdeaKind;
+  suggestedDate?: string;
+  summary: string;
+  decisions: string[];
+  actionPlan: string[];
+  tags: string[];
+}
+
+export interface IdeaMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  at: string;
+}
+
+export interface VoiceIdeaItem {
+  id: string;
+  rawText: string;
+  source: 'voice_mic' | 'macrodroid' | 'gemini_paste' | 'manual';
+  status: IdeaStatus;
+  createdAt: string;
+  updatedAt: string;
+  structured?: IdeaStructuredSummary;
+  chat?: IdeaMessage[];
+  sentToCalendarDate?: string;
+  sentToProjectName?: string;
+}

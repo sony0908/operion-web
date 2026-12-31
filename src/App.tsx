@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Compass,
   FolderGit2,
+  Lightbulb,
   Menu,
   Settings,
   X,
@@ -16,17 +17,20 @@ import type {
   DayEntryType,
   GeneratedSkillDraft,
   GitHubRepoSummary,
+  IdeaStatus,
   PersonalArea,
   Project,
   RepoReadResult,
   ShiftOverrideEntry,
   ShiftSettings,
   UserSetupProfile,
+  VoiceIdeaItem,
 } from './types';
 import {
   formatChileDate,
   loadCalendarState,
   saveCalendarState,
+  todayISO,
 } from './utils/shifts';
 import {
   CLIENT_DEVICE_ID,
@@ -36,6 +40,7 @@ import {
   signInWithGoogleRedirect,
   signOutGoogleCloud,
   subscribeAuthUser,
+  subscribeMacroDroidInbox,
   subscribeUserCloudState,
   type CloudUserState,
   type SyncStatus,
@@ -45,11 +50,12 @@ import { ProjectsControlView } from './components/ProjectsControlView';
 import { AILearningView } from './components/AILearningView';
 import { UserStudyView } from './components/UserStudyView';
 import { AINewsView } from './components/AINewsView';
+import { IdeasVoiceView } from './components/IdeasVoiceView';
 import { SettingsView } from './components/SettingsView';
 import { FirebaseQuotaBar } from './components/FirebaseQuotaBar';
 import { OperionLogo } from './components/OperionLogo';
 
-type ActiveView = 'home' | 'projects' | 'ai-learning' | 'study' | 'ai-news' | 'settings';
+type ActiveView = 'home' | 'ideas' | 'projects' | 'ai-learning' | 'study' | 'ai-news' | 'settings';
 
 const AI_LEARNING_STORAGE_KEY = 'operion-ai-learning-v1';
 const STUDY_MASTERY_STORAGE_KEY = 'operion-study-mastery-v1';
@@ -57,6 +63,8 @@ const TREND_MASTERY_STORAGE_KEY = 'operion-trend-mastery-v1';
 const SAVED_TRENDS_STORAGE_KEY = 'operion-saved-trends-v1';
 const DISMISSED_TRENDS_STORAGE_KEY = 'operion-dismissed-trends-v1';
 const USER_SETUP_STORAGE_KEY = 'operion-user-setup-v1';
+const VOICE_IDEAS_STORAGE_KEY = 'operion-voice-ideas-v1';
+const VOICE_INBOX_KEY_STORAGE = 'operion-voice-inbox-key-v1';
 const THEME_STORAGE_KEY = 'operion-theme-v1';
 
 const DEFAULT_USER_SETUP: UserSetupProfile = {
@@ -79,7 +87,23 @@ const DEFAULT_USER_SETUP: UserSetupProfile = {
 };
 
 export default function App() {
-  const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [activeView, setActiveView] = useState<ActiveView>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('voice') === '1') return 'ideas';
+    } catch {
+      // ignore
+    }
+    return 'home';
+  });
+  const [autoStartMic, setAutoStartMic] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('voice') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -175,6 +199,28 @@ export default function App() {
     }
   });
 
+  // Buzón híbrido de Ideas y Voz (P40i / Mic / MacroDroid / Chats Gemini)
+  const [voiceIdeas, setVoiceIdeas] = useState<VoiceIdeaItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(VOICE_IDEAS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [voiceInboxKey, setVoiceInboxKey] = useState<string>(() => {
+    try {
+      const existing = localStorage.getItem(VOICE_INBOX_KEY_STORAGE);
+      if (existing) return existing;
+      const generated = `opv_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 6)}`;
+      localStorage.setItem(VOICE_INBOX_KEY_STORAGE, generated);
+      return generated;
+    } catch {
+      return 'opv_operion_default';
+    }
+  });
+
   // Estado de sincronización en la nube (Firebase Auth + Firestore)
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
@@ -192,6 +238,8 @@ export default function App() {
     masteryByTrend,
     aiProfile,
     userSetup,
+    voiceIdeas,
+    voiceInboxKey,
     theme,
   };
 
@@ -257,6 +305,22 @@ export default function App() {
       // ignore
     }
   }, [userSetup]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VOICE_IDEAS_STORAGE_KEY, JSON.stringify(voiceIdeas));
+    } catch {
+      // ignore
+    }
+  }, [voiceIdeas]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VOICE_INBOX_KEY_STORAGE, voiceInboxKey);
+    } catch {
+      // ignore
+    }
+  }, [voiceInboxKey]);
 
   // Suscripción a Firebase Auth + resolver retorno si se usó redirección
   useEffect(() => {
@@ -357,6 +421,23 @@ export default function App() {
               : DEFAULT_USER_SETUP.projects,
           });
         }
+        if (remote.voiceInboxKey && typeof remote.voiceInboxKey === 'string') {
+          setVoiceInboxKey(remote.voiceInboxKey);
+        }
+        if (Array.isArray(remote.voiceIdeas)) {
+          if (firstSnapshot) {
+            const remoteIds = new Set(remote.voiceIdeas.map((i) => i.id));
+            const extraLocal = (local.voiceIdeas || []).filter((i) => !remoteIds.has(i.id));
+            if (extraLocal.length > 0) {
+              setVoiceIdeas([...extraLocal, ...remote.voiceIdeas]);
+              needsMergePush = true;
+            } else {
+              setVoiceIdeas(remote.voiceIdeas);
+            }
+          } else {
+            setVoiceIdeas(remote.voiceIdeas);
+          }
+        }
         if (remote.theme === 'dark' || remote.theme === 'light') setTheme(remote.theme);
 
         cloudReadyRef.current = true;
@@ -390,6 +471,25 @@ export default function App() {
     return () => unsub();
   }, [cloudUser]);
 
+  // Escuchar notas de voz enviadas desde Soundcore P40i + MacroDroid en tiempo real
+  useEffect(() => {
+    if (!cloudUser || !voiceInboxKey) return;
+    const unsub = subscribeMacroDroidInbox(voiceInboxKey, (incoming) => {
+      const now = new Date().toISOString();
+      const newItems: VoiceIdeaItem[] = incoming.map((entry) => ({
+        id: `macro-${entry.id}-${Date.now()}`,
+        rawText: entry.text,
+        source: 'macrodroid',
+        status: 'inbox',
+        createdAt: entry.createdAt || now,
+        updatedAt: now,
+      }));
+      setVoiceIdeas((prev) => [...newItems, ...prev]);
+      showToast(`🎧 ${newItems.length} nota(s) recibida(s) desde tus P40i / MacroDroid.`);
+    });
+    return () => unsub();
+  }, [cloudUser, voiceInboxKey]);
+
   // Subida automática con debounce cuando cambia cualquier dato local
   useEffect(() => {
     if (!cloudUser || !cloudReadyRef.current || suppressCloudPushRef.current) return;
@@ -422,8 +522,169 @@ export default function App() {
     masteryByTrend,
     aiProfile,
     userSetup,
+    voiceIdeas,
+    voiceInboxKey,
     theme,
   ]);
+
+  const handleOrganizeIdea = async (ideaId: string, overrideItem?: VoiceIdeaItem) => {
+    const target = overrideItem || voiceIdeas.find((i) => i.id === ideaId);
+    if (!target) return;
+    try {
+      const res = await fetch('/api/v1/ideas/organize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawText: target.rawText,
+          chat: target.chat || [],
+          todayIso: todayISO(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setVoiceIdeas((prev) =>
+          prev.map((item) =>
+            item.id === ideaId
+              ? {
+                  ...item,
+                  structured: data.data,
+                  status: item.status === 'archived' ? 'archived' : 'ready',
+                  updatedAt: new Date().toISOString(),
+                }
+              : item
+          )
+        );
+        showToast('Idea ordenada con resumen, decisiones y plan de acción.');
+      } else {
+        showToast(data.error || 'No se pudo ordenar la idea.');
+      }
+    } catch {
+      showToast('Error de red al ordenar la idea.');
+    }
+  };
+
+  const handleCreateIdea = async (
+    rawText: string,
+    source: VoiceIdeaItem['source'],
+    autoOrganize = true
+  ) => {
+    const now = new Date().toISOString();
+    const newItem: VoiceIdeaItem = {
+      id: `idea-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      rawText: rawText.trim(),
+      source,
+      status: 'inbox',
+      createdAt: now,
+      updatedAt: now,
+    };
+    setVoiceIdeas((prev) => [newItem, ...prev]);
+    if (autoOrganize) {
+      await handleOrganizeIdea(newItem.id, newItem);
+    } else {
+      showToast('Guardado en tu bandeja de Ideas y Voz.');
+    }
+  };
+
+  const handleRefineIdea = async (ideaId: string, message: string) => {
+    const target = voiceIdeas.find((i) => i.id === ideaId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const userMsg = { role: 'user' as const, text: message, at: now };
+    const nextChat = [...(target.chat || []), userMsg];
+
+    setVoiceIdeas((prev) =>
+      prev.map((item) => (item.id === ideaId ? { ...item, chat: nextChat, updatedAt: now } : item))
+    );
+
+    try {
+      const res = await fetch('/api/v1/ideas/refine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawText: target.rawText,
+          structured: target.structured,
+          chat: target.chat || [],
+          message,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.data?.reply) {
+        const replyMsg = {
+          role: 'assistant' as const,
+          text: data.data.reply,
+          at: new Date().toISOString(),
+        };
+        setVoiceIdeas((prev) =>
+          prev.map((item) =>
+            item.id === ideaId
+              ? { ...item, chat: [...(item.chat || []), replyMsg], updatedAt: replyMsg.at }
+              : item
+          )
+        );
+      }
+    } catch {
+      showToast('No se pudo responder en el chat de la idea.');
+    }
+  };
+
+  const handleUpdateIdeaStatus = (ideaId: string, status: IdeaStatus) => {
+    setVoiceIdeas((prev) =>
+      prev.map((item) =>
+        item.id === ideaId ? { ...item, status, updatedAt: new Date().toISOString() } : item
+      )
+    );
+  };
+
+  const handleDeleteIdea = (ideaId: string) => {
+    setVoiceIdeas((prev) => prev.filter((item) => item.id !== ideaId));
+    showToast('Elemento eliminado de Ideas y Voz.');
+  };
+
+  const handleSendIdeaToCalendar = (
+    idea: VoiceIdeaItem,
+    dateISO: string,
+    type: DayEntryType
+  ) => {
+    const title = idea.structured?.title || idea.rawText.slice(0, 70);
+    const details = idea.structured?.summary;
+    const text = details && details !== title ? `${title} — ${details}` : title;
+    const emoji = type === 'reminder' ? '⏰' : type === 'alarm' ? '🔔' : type === 'task' ? '✅' : '💡';
+    handleAddDayEntry({ date: dateISO, type, text, emoji });
+    setVoiceIdeas((prev) =>
+      prev.map((item) =>
+        item.id === idea.id
+          ? { ...item, sentToCalendarDate: dateISO, updatedAt: new Date().toISOString() }
+          : item
+      )
+    );
+    showToast(`Enviado al calendario (${dateISO}).`);
+  };
+
+  const handleSendIdeaToSetupProjects = (idea: VoiceIdeaItem) => {
+    const name = idea.structured?.title || idea.rawText.slice(0, 50);
+    const stack = idea.structured?.tags?.join(', ') || 'IA, Automatización';
+    const goal = idea.structured?.summary || idea.rawText.slice(0, 140);
+    const exists = userSetup.projects.some(
+      (p) => p.name.toLowerCase() === name.toLowerCase()
+    );
+    if (!exists) {
+      setUserSetup((prev) => ({
+        ...prev,
+        projects: [
+          ...prev.projects,
+          { id: `setup-idea-${Date.now()}`, name, stack, goal },
+        ],
+      }));
+    }
+    setVoiceIdeas((prev) =>
+      prev.map((item) =>
+        item.id === idea.id
+          ? { ...item, sentToProjectName: name, updatedAt: new Date().toISOString() }
+          : item
+      )
+    );
+    showToast(`"${name}" sumado a tus proyectos de IA Novedades (Para mí).`);
+  };
 
   const handleSignInGoogle = async () => {
     setSyncError(null);
@@ -796,8 +1057,16 @@ export default function App() {
     []
   );
 
+  const activeIdeasCount = voiceIdeas.filter((i) => i.status !== 'archived').length;
+
   const navItems: Array<{ id: ActiveView; label: string; icon: React.ComponentType<any>; badge?: string }> = [
     { id: 'home', label: 'Inicio', icon: CalendarDays },
+    {
+      id: 'ideas',
+      label: 'Ideas y Voz',
+      icon: Lightbulb,
+      badge: activeIdeasCount > 0 ? String(activeIdeasCount) : undefined,
+    },
     { id: 'projects', label: 'Proyectos', icon: FolderGit2, badge: String(projects.length || '') },
     {
       id: 'ai-learning',
@@ -961,6 +1230,23 @@ export default function App() {
             onToggleLegacyTask={handleToggleLegacyTask}
             onDeleteLegacyTask={handleDeleteLegacyTask}
             onDeleteLegacyReminder={handleDeleteLegacyReminder}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeView === 'ideas' && (
+          <IdeasVoiceView
+            ideas={voiceIdeas}
+            voiceInboxKey={voiceInboxKey}
+            autoStartMic={autoStartMic}
+            onConsumeAutoStartMic={() => setAutoStartMic(false)}
+            onCreateIdea={handleCreateIdea}
+            onOrganizeIdea={(id) => handleOrganizeIdea(id)}
+            onRefineIdea={handleRefineIdea}
+            onUpdateIdeaStatus={handleUpdateIdeaStatus}
+            onDeleteIdea={handleDeleteIdea}
+            onSendToCalendar={handleSendIdeaToCalendar}
+            onSendToSetupProjects={handleSendIdeaToSetupProjects}
             onNotify={showToast}
           />
         )}

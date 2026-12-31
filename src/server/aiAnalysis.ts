@@ -15,6 +15,8 @@ import type {
   AITrendItem,
   GeneratedSkillDraft,
   GitHubRepoSummary,
+  IdeaMessage,
+  IdeaStructuredSummary,
   ImprovementComment,
   LearningArea,
   Project,
@@ -2454,6 +2456,217 @@ ${extracted.rawForAi || trend.title}`;
     keyPointsEs: translatedBullets.filter((b) => b.trim().length > 0),
   };
 }
+
+// ============================================================================
+// IDEAS Y VOZ: ORDENAR CHATS/NOTAS DE VOZ EN RESUMEN + DECISIONES + PLAN
+// ============================================================================
+
+function resolveRelativeDateEs(text: string, todayIso: string): string | undefined {
+  const lower = text.toLowerCase();
+  const base = new Date(`${todayIso}T12:00:00`);
+  if (Number.isNaN(base.getTime())) return undefined;
+
+  const isoDate = text.match(/\b(20\d{2}-\d{2}-\d{2})\b/)?.[1];
+  if (isoDate) return isoDate;
+
+  const toDateStr = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  if (/\bpasado\s+mañana\b/.test(lower)) {
+    base.setDate(base.getDate() + 2);
+    return toDateStr(base);
+  }
+  if (/\bmañana\b/.test(lower)) {
+    base.setDate(base.getDate() + 1);
+    return toDateStr(base);
+  }
+  if (/\bhoy\b/.test(lower)) {
+    return toDateStr(base);
+  }
+  return undefined;
+}
+
+export async function organizeIdeaWithAI(options: {
+  rawText: string;
+  chat?: IdeaMessage[];
+  todayIso?: string;
+}): Promise<IdeaStructuredSummary> {
+  const rawText = (options.rawText || '').trim();
+  const chat = Array.isArray(options.chat) ? options.chat : [];
+  const todayIso = options.todayIso || new Date().toISOString().slice(0, 10);
+
+  const combinedText = [
+    rawText,
+    ...chat.map((m) => `${m.role === 'user' ? 'Usuario' : 'IA'}: ${m.text}`),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, 12000);
+
+  const ai = getGeminiClient();
+  if (ai) {
+    try {
+      const prompt = `Eres el organizador personal de ideas, recordatorios y proyectos de Operion.
+Fecha de hoy: ${todayIso}.
+Analiza el siguiente texto (puede ser una nota de voz rápida, un recordatorio para el calendario o un chat completo y desordenado con Gemini) y devuélvelo SIEMPRE EN ESPAÑOL CLARO Y ACCIONABLE.
+
+Devuelve ÚNICAMENTE JSON válido:
+{
+  "title": "título corto y claro (máx. 8 palabras)",
+  "kind": "idea|reminder|calendar|chat_import",
+  "suggestedDate": "YYYY-MM-DD si menciona una fecha como hoy/mañana/próximo día o null si no aplica",
+  "summary": "resumen concreto en 2 a 4 líneas de lo hablado o capturado",
+  "decisions": ["decisión concreta 1", "decisión concreta 2"],
+  "actionPlan": ["paso accionable 1", "paso accionable 2", "paso accionable 3"],
+  "tags": ["etiqueta1", "etiqueta2"]
+}
+
+TEXTO A ORDENAR:
+${combinedText}`;
+
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+        config: { responseMimeType: 'application/json' },
+      });
+
+      if (res.text) {
+        const parsed = JSON.parse(res.text);
+        const kind =
+          parsed.kind === 'reminder' ||
+          parsed.kind === 'calendar' ||
+          parsed.kind === 'chat_import'
+            ? parsed.kind
+            : 'idea';
+        return {
+          title: String(parsed.title || rawText.slice(0, 60) || 'Idea sin título').trim(),
+          kind,
+          suggestedDate:
+            typeof parsed.suggestedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.suggestedDate)
+              ? parsed.suggestedDate
+              : resolveRelativeDateEs(combinedText, todayIso),
+          summary: String(parsed.summary || rawText.slice(0, 260)).trim(),
+          decisions: Array.isArray(parsed.decisions)
+            ? parsed.decisions.map((d: unknown) => String(d).trim()).filter(Boolean).slice(0, 5)
+            : [],
+          actionPlan: Array.isArray(parsed.actionPlan)
+            ? parsed.actionPlan.map((a: unknown) => String(a).trim()).filter(Boolean).slice(0, 6)
+            : [],
+          tags: Array.isArray(parsed.tags)
+            ? parsed.tags.map((t: unknown) => String(t).trim()).filter(Boolean).slice(0, 5)
+            : [],
+        };
+      }
+    } catch {
+      // fallback estructurado
+    }
+  }
+
+  // Fallback inteligente sin GEMINI_API_KEY
+  const lower = combinedText.toLowerCase();
+  const isCalendar = /(turno|cita|médico|medico|reunión|reunion|evento|calendario|alarma|pagar|recordar|recuérdame|recuerdame|mañana|hoy a las)/i.test(
+    lower
+  );
+  const isReminder = /(recordar|recuérdame|recuerdame|no olvidar|alarma|pagar|llamar|comprar)/i.test(lower);
+  const isChatImport = combinedText.length > 420 || /(usuario:|gemini:|asistente:|\n.*\n.*\n)/i.test(combinedText);
+
+  const kind: IdeaStructuredSummary['kind'] = isReminder
+    ? 'reminder'
+    : isCalendar
+    ? 'calendar'
+    : isChatImport
+    ? 'chat_import'
+    : 'idea';
+
+  const lines = combinedText
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter((l) => l.length > 8);
+
+  const firstLine = lines[0] || rawText;
+  const title = truncateAtSentence(firstLine, 64);
+  const suggestedDate = resolveRelativeDateEs(combinedText, todayIso);
+  const summary = truncateAtSentence(lines.slice(0, 3).join(' '), 340) || rawText.slice(0, 300);
+
+  const decisions = lines
+    .filter((l) => /(decid|vamos a|eleg|usar|haremos|quedo|queda|mejor opci)/i.test(l))
+    .slice(0, 3);
+  const actionPlan = lines
+    .filter((l) => /(paso|hacer|crear|configurar|agregar|probar|enviar|pagar|llamar|revisar|implementar)/i.test(l))
+    .slice(0, 4);
+
+  return {
+    title,
+    kind,
+    suggestedDate,
+    summary,
+    decisions:
+      decisions.length > 0
+        ? decisions.map((d) => truncateAtSentence(d, 140))
+        : [isReminder || isCalendar ? 'Agendar en el calendario para no olvidarlo.' : 'Idea capturada y lista para afinar o convertir en proyecto.'],
+    actionPlan:
+      actionPlan.length > 0
+        ? actionPlan.map((a) => truncateAtSentence(a, 150))
+        : isReminder || isCalendar
+        ? [`Enviar al calendario${suggestedDate ? ` (${suggestedDate})` : ''}.`, 'Confirmar hora o detalle si hace falta.']
+        : ['Validar alcance mínimo viable de la idea.', 'Definir el primer paso técnico concreto.'],
+    tags: [
+      kind === 'reminder'
+        ? 'Recordatorio'
+        : kind === 'calendar'
+        ? 'Calendario'
+        : kind === 'chat_import'
+        ? 'Chat Gemini'
+        : 'Idea',
+    ],
+  };
+}
+
+export async function refineIdeaConversation(options: {
+  rawText: string;
+  structured?: IdeaStructuredSummary;
+  chat?: IdeaMessage[];
+  message: string;
+}): Promise<{ reply: string }> {
+  const userMessage = (options.message || '').trim();
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const historyText = (options.chat || [])
+        .slice(-8)
+        .map((m) => `${m.role === 'user' ? 'Usuario' : 'Operion IA'}: ${m.text}`)
+        .join('\n');
+
+      const prompt = `Eres el copiloto técnico y personal de Operion ayudando al usuario a afinar una idea, evaluar su viabilidad y definir cómo llevarla a cabo.
+Responde SIEMPRE en español claro, directo y práctico (máximo 10 líneas).
+
+IDEA BASE:
+${options.rawText}
+${options.structured ? `\nRESUMEN ACTUAL: ${options.structured.summary}` : ''}
+${historyText ? `\nCONVERSACIÓN PREVIA:\n${historyText}` : ''}
+
+MENSAJE ACTUAL DEL USUARIO:
+${userMessage}`;
+
+      const res = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: prompt,
+      });
+
+      if (res.text && res.text.trim()) {
+        return { reply: res.text.trim() };
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  return {
+    reply: `Anoté tu aporte sobre "${userMessage.slice(0, 90)}". Para que Gemini evalúe viabilidad técnica y te dé respuestas conversacionales completas aquí mismo, agrega GEMINI_API_KEY en Vercel → Environment Variables. Mientras tanto, puedes pulsar "Ordenar y resumir" para consolidar todo lo que escribiste en el resumen y plan de acción.`,
+  };
+}
+
 
 
 
